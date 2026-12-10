@@ -354,6 +354,34 @@ impl WaysdropClient {
 mod tests {
     use super::*;
     use crate::error::validate_api_key;
+    use crate::error::WaysdropError;
+    use crate::types::{DeliveryPackage, PackageWeightInput, PackageWeightUnit};
+
+    #[test]
+    fn api_error_code() {
+        let err = WaysdropError::Api {
+            message: "Package size is no longer accepted".into(),
+            status_code: 400,
+            details: Some(serde_json::json!({"code": "PACKAGE_SIZE_REMOVED", "field": "size"})),
+            quota: None,
+            path: None,
+        };
+        assert_eq!(err.code(), Some("PACKAGE_SIZE_REMOVED"));
+        assert_eq!(WaysdropError::InvalidApiKey("x".into()).code(), None);
+    }
+
+    #[test]
+    fn package_weight_detail_and_input() {
+        let pkg: DeliveryPackage = serde_json::from_value(serde_json::json!({
+            "id": "p1", "name": "Rice", "quantity": 1, "weight": "22.67962", "value": "0",
+            "weightDetail": {"kg": "22.67962", "display": {"value": "50", "unit": "lb"}}
+        }))
+        .unwrap();
+        let detail = pkg.weight_detail.unwrap();
+        assert_eq!(detail.display.unit, PackageWeightUnit::Pound);
+        let body = serde_json::to_value(PackageWeightInput { value: "2.5".into(), unit: PackageWeightUnit::Tonne }).unwrap();
+        assert_eq!(body, serde_json::json!({"value": "2.5", "unit": "t"}));
+    }
 
     #[test]
     fn validate_key() {

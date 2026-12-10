@@ -31,6 +31,17 @@ pub enum WaysdropError {
     Json(#[from] serde_json::Error),
 }
 
+impl WaysdropError {
+    /// The API's machine-readable code from `details.code` (e.g.
+    /// `PACKAGE_SIZE_REMOVED`), when the error came from the API and had one.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            WaysdropError::Api { details, .. } => details.as_ref()?.get("code")?.as_str(),
+            _ => None,
+        }
+    }
+}
+
 pub fn infer_key_type(api_key: &str) -> Result<ApiKeyType, WaysdropError> {
     if PUBLIC_KEY_RE.is_match(api_key) {
         return Ok(ApiKeyType::Public);
