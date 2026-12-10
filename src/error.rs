@@ -44,7 +44,7 @@ pub const DROP_CODE_UNREACHABLE: &str = "DROP_CODE_UNREACHABLE";
 /// `details.code` values the multi-stop routes return (API 3.0.0), with their HTTP
 /// status. The API adds codes over time: match on these, and fall back on the status
 /// code for any other.
-pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 31] = [
+pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 32] = [
     ("STOPS_INVALID_INPUT", 400),
     ("DELIVERY_PRICING_BLOCKED", 400),
     ("IDEMPOTENCY_KEY_REQUIRED", 400),
@@ -54,6 +54,7 @@ pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 31] = [
     ("QUOTE_NOT_FOUND", 404),
     ("QUOTE_CONSUMED", 409),
     ("QUOTE_STALE", 409),
+    ("CHECKOUT_LINK_UNAVAILABLE", 409),
     ("IDEMPOTENCY_KEY_REUSED", 409),
     ("IDEMPOTENCY_REQUEST_IN_PROGRESS", 409),
     ("IDEMPOTENCY_RESPONSE_UNAVAILABLE", 409),
