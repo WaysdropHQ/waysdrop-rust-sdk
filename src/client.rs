@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use serde::de::DeserializeOwned;
 use reqwest::Client as HttpClient;
 use crate::error::{infer_base_url, validate_api_key, WaysdropError};
+use crate::multi_stop::{
+    CreateMultiStopDelivery, DeliveryStopsRequest, MultiStopDeliveryResult, MultiStopQuote,
+};
 use crate::types::{
     decode_value, AccountSummary, CancelDeliveryResponse, CityLocation, ConvertCurrencyResponse,
     CountryLocation, CreateDeliveryResponse, DeliveryDetail, DeliveryPackage, ExchangeRateResponse,
@@ -164,7 +167,7 @@ impl WaysdropClient {
     }
 
     pub async fn delete_package(&self, package_id: &str) -> Result<(), WaysdropError> {
-        self.request("DELETE", &format!("/api/package/{package_id}"), None, None)
+        self.request("DELETE", &format!("/api/package/{package_id}"), None, None, &[])
             .await?;
         Ok(())
     }
@@ -222,11 +225,60 @@ impl WaysdropClient {
         delivery_id: &str,
         currency: Option<&str>,
     ) -> Result<DeliveryDetail, WaysdropError> {
+        let encoded = utf8_percent_encode(delivery_id, NON_ALPHANUMERIC).to_string();
         self.get_decoded(
-            &format!("/api/deliveries/{delivery_id}"),
+            &format!("/api/deliveries/{encoded}"),
             self.currency_query(currency),
         )
         .await
+    }
+
+    /// Price up to 10 pickups and 20 drop-offs as one delivery (`POST /api/deliveries/quote`).
+    /// Free. Sends the body as given: no currency in the query or the body, no idempotency key.
+    ///
+    /// The quote checks phones only on drop-offs with `payOnDelivery`; the create checks them
+    /// all, so a quote can succeed and its create fail with `RECIPIENT_PHONE_REQUIRED`.
+    pub async fn quote_multi_stop_delivery(
+        &self,
+        body: &DeliveryStopsRequest,
+    ) -> Result<MultiStopQuote, WaysdropError> {
+        let body = serde_json::to_value(body)?;
+        decode_value(
+            self.request("POST", "/api/deliveries/quote", Some(body), None, &[])
+                .await?,
+        )
+    }
+
+    /// Book a quote or the stops (`POST /api/deliveries`).
+    ///
+    /// `idempotency_key` is required (`^[A-Za-z0-9_.:-]{1,255}$`, checked before any request
+    /// with [`WaysdropError::InvalidInput`]): use one per booking and reuse it on every retry.
+    /// `currency` goes in the query (else the client's display currency); the body never
+    /// carries a currency. `requireDeliveryProofCode: false` is ignored by the server when any
+    /// drop-off has `payOnDelivery`. A 422 `RECIPIENT_PHONE_REQUIRED` reads with
+    /// [`WaysdropError::recipient_phone_required`].
+    pub async fn create_multi_stop_delivery(
+        &self,
+        body: &CreateMultiStopDelivery,
+        idempotency_key: &str,
+        currency: Option<&str>,
+    ) -> Result<MultiStopDeliveryResult, WaysdropError> {
+        if !is_valid_idempotency_key(idempotency_key) {
+            return Err(WaysdropError::InvalidInput(
+                "idempotency_key must match ^[A-Za-z0-9_.:-]{1,255}$".into(),
+            ));
+        }
+        let body = serde_json::to_value(body)?;
+        decode_value(
+            self.request(
+                "POST",
+                "/api/deliveries",
+                Some(body),
+                self.currency_query(currency),
+                &[("Idempotency-Key", idempotency_key)],
+            )
+            .await?,
+        )
     }
 
     pub async fn get_payment_by_external_reference(
@@ -263,7 +315,7 @@ impl WaysdropClient {
         path: &str,
         query: Option<HashMap<String, String>>,
     ) -> Result<Value, WaysdropError> {
-        self.request("GET", path, None, query).await
+        self.request("GET", path, None, query, &[]).await
     }
 
     async fn post(
@@ -272,7 +324,7 @@ impl WaysdropClient {
         body: Value,
         currency: Option<&str>,
     ) -> Result<Value, WaysdropError> {
-        self.request("POST", path, Some(body), self.currency_query(currency))
+        self.request("POST", path, Some(body), self.currency_query(currency), &[])
             .await
     }
 
@@ -282,9 +334,16 @@ impl WaysdropClient {
         path: &str,
         body: Option<Value>,
         query: Option<HashMap<String, String>>,
+        extra_headers: &[(&str, &str)],
     ) -> Result<Value, WaysdropError> {
         let url = format!("{}{}", self.base_url, path);
         let mut req = self.http.request(method.parse().unwrap(), &url);
+        // A caller can never override auth: these two are always the client's own.
+        for (name, value) in extra_headers {
+            if !name.eq_ignore_ascii_case("api-key") && !name.eq_ignore_ascii_case("accept") {
+                req = req.header(*name, *value);
+            }
+        }
         req = req.header("api-key", &self.api_key).header("Accept", "application/json");
         if let Some(id) = &self.correlation_id {
             req = req.header("X-Correlation-Id", id);
@@ -348,6 +407,14 @@ impl WaysdropClient {
         q.insert("currency".into(), c.to_string());
         Some(q)
     }
+}
+
+/// `^[A-Za-z0-9_.:-]{1,255}$`. O(n).
+fn is_valid_idempotency_key(key: &str) -> bool {
+    (1..=255).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 [package]
 name = "waysdrop"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "Official Waysdrop Partner API SDK for Rust"
 license = "MIT"
@@ -26,4 +26,4 @@ default = ["async"]
 async = ["dep:tokio"]
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util"] }

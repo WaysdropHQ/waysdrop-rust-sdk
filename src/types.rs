@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
+use crate::multi_stop::{DeliveryEngine, DeliveryListItem, DeliveryStop, DropOutcome};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayMoneyLocal {
@@ -199,6 +200,23 @@ pub struct DeliveryDetail {
     pub p2p_delivery: Option<HashMap<String, Value>>,
     #[serde(default)]
     pub courier: Option<HashMap<String, Value>>,
+    pub engine: DeliveryEngine,
+    /// V2 only: the stops in visiting order.
+    #[serde(default)]
+    pub stops: Option<Vec<DeliveryStop>>,
+    /// V2 only.
+    #[serde(default, rename = "planVersion")]
+    pub plan_version: Option<i64>,
+    /// V2 only: how many drop-offs were completed, once delivered.
+    #[serde(default)]
+    pub outcome: Option<DropOutcome>,
+}
+
+impl DeliveryDetail {
+    /// True for a V2 delivery, which has `stops`, `plan_version` and `outcome`.
+    pub fn is_v2(&self) -> bool {
+        self.engine == DeliveryEngine::V2
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,7 +325,7 @@ pub struct PaginatedMeta {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListDeliveriesResponse {
-    pub data: Vec<DeliveryDetail>,
+    pub data: Vec<DeliveryListItem>,
     pub meta: PaginatedMeta,
 }
 
