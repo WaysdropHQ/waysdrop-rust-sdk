@@ -1,6 +1,6 @@
 [package]
 name = "waysdrop"
-version = "1.2.0"
+version = "2.0.0"
 edition = "2021"
 description = "Official Waysdrop Partner API SDK for Rust"
 license = "MIT"

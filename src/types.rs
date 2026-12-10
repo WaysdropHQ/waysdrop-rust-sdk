@@ -115,14 +115,54 @@ pub struct PricingResponse {
     pub costs: HashMap<String, Value>,
 }
 
+/// Package weight unit: 1 t = 1000 kg; 1 l counts as 0.98 kg.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackageWeightUnit {
+    #[serde(rename = "kg")]
+    Kg,
+    #[serde(rename = "g")]
+    Gram,
+    #[serde(rename = "lb")]
+    Pound,
+    #[serde(rename = "t")]
+    Tonne,
+    #[serde(rename = "l")]
+    Litre,
+}
+
+/// The `weight` of a package create/edit body (required on create): one unit's
+/// weight, `value` a decimal string above 0 with at most 5 decimal places.
+/// Package `size` was removed in API 3.0.0 (a body carrying it is 400
+/// `PACKAGE_SIZE_REMOVED`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageWeightInput {
+    pub value: String,
+    pub unit: PackageWeightUnit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageWeightDisplay {
+    pub value: String,
+    pub unit: PackageWeightUnit,
+}
+
+/// The weight as entered; kg (an estimate) when no unit was stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageWeightDetail {
+    pub kg: String,
+    pub display: PackageWeightDisplay,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeliveryPackage {
     pub id: String,
     pub name: String,
     pub quantity: i64,
+    /// Stored kg.
     pub weight: Value,
+    #[serde(default, rename = "weightDetail")]
+    pub weight_detail: Option<PackageWeightDetail>,
     pub value: Value,
-    pub size: String,
     #[serde(default, rename = "valueDisplay")]
     pub value_display: Option<DisplayMoney>,
 }
