@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 (API 3.0.0)
+
+- **Multi-stop deliveries:** `quote_multi_stop_delivery(&body)` (`POST /api/deliveries/quote`) and `create_multi_stop_delivery(&body, idempotency_key, currency)` (`POST /api/deliveries`, `Idempotency-Key` required and checked before any request). Strict request types: `CreateSource` (a quote **or** stops), `MultiStopPaymentInput` (`Wallet` with `wallet_currency` or `Checkout` with `callback_url`), `DeliveryTiming` (`Scheduled` always with a slot) and a `CourierChoice` enum that carries each mode's id.
+- **Typed errors:** `WaysdropError::recipient_phone_required()` (422 `RECIPIENT_PHONE_REQUIRED`, with `field`, `reason` and `dropoff_index`), `MULTI_STOP_ERROR_STATUS`, `DROP_CODE_UNREACHABLE`, and `WaysdropError::field()` and `reason()`. The `Api` variant is unchanged and there is no `Retry-After` support in Rust.
+- **Money:** `MoneyWire` / `MoneyInput` in integer minor units (strings), with `parse_minor_units` (to `i128`) and `minor_units` (from `u64`).
+- **Reads:** `DeliveryDetail` gains `engine`, and on `V2` `stops` (`DeliveryStop`, the same object as `delivery.stop.*` webhooks), `plan_version` and `outcome` (`is_v2()`). `ListDeliveriesResponse.data` is now `Vec<DeliveryListItem>` (the summary the API returns, with `engine` and `stop_count`); it was typed as `Vec<DeliveryDetail>`. `get_delivery` percent-encodes the id.
+- **Type fixes to match the server:** constants for `DeliveryType` (`P2P`, `ORDER`, `ERRAND`), `RouteType` (`INTER_CITY`, `INTER_STATE`, `INTER_REGION`, `INTER_COUNTRY`, `INTER_CONTINENT`) and `DeliveryStatus` (the server's thirteen values) in `delivery_type`, `route_type` and `delivery_status`. The existing `String` fields keep their type.
+- **Breaking for exhaustive `match` users:** `WaysdropError` has a new variant, `InvalidInput(String)` (a malformed idempotency key, or an amount or currency the money helpers refuse). Also breaking: `DeliveryDetail` has a required `engine` field.
+
 ## 2.0.0 (API 3.0.0)
 
 - **Breaking:** `DeliveryPackage.size` is removed (the API answers a body carrying `size` with `400 PACKAGE_SIZE_REMOVED`).
