@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (API 3.1.0)
+## 2.2.0 (API 3.1.0)
 
 - **Storefront API** as `client.storefront()`, grouped as `catalogue()` (stores, branches, products, offers, product sync), `stock()` (read, and set with `expected`), `shoppers()` (sign-in code, verify, `me`), `orders()` (quote, create, get) and `returns()` (get, quote, book). Request and response types are `Storefront...` structs (a stock row, a bag item, a delivery and a sign-in contact are built so only valid shapes exist; server enums are open `String`s).
 - **Shopper token** is a `ShopperToken` (never empty, `Debug` prints `ShopperToken(***)`), passed per call and sent as `X-Shopper-Token`. `stock().set()`, `catalogue().sync_products()`, `orders().create()` and `returns().book()` need an `idempotency_key`, checked before any request (`WaysdropError::InvalidInput`).
