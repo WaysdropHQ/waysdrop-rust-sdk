@@ -212,7 +212,8 @@ impl StorefrontCatalogue<'_> {
         self.client.storefront_call("GET", path, None, query, &[]).await
     }
 
-    /// `GET .../offers`.
+    /// `GET .../offers`: offers checkout applies by itself and the store pays for (never
+    /// Waysdrop-funded ones), audiences `EVERYONE` and `PAST_BUYERS` only.
     pub async fn list_offers(
         &self,
         store_id: &str,
