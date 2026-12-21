@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased (API 3.1.0)
+## 2.2.0 (API 3.1.0)
 
 - **Storefront API** as `client.storefront()`, grouped as `catalogue()` (stores, branches, products, offers, product sync), `stock()` (read, and set with `expected`), `shoppers()` (sign-in code, verify, `me`), `orders()` (quote, create, get) and `returns()` (get, quote, book). Request and response types are `Storefront...` structs (a stock row, a bag item, a delivery and a sign-in contact are built so only valid shapes exist; server enums are open `String`s).
 - **Shopper token** is a `ShopperToken` (never empty, `Debug` prints `ShopperToken(***)`), passed per call and sent as `X-Shopper-Token`. `stock().set()`, `catalogue().sync_products()`, `orders().create()` and `returns().book()` need an `idempotency_key`, checked before any request (`WaysdropError::InvalidInput`).
 - `STOREFRONT_ERROR_STATUS` (each Storefront `details.code` with its HTTP status). A store that is suspended, inactive or switched off is `403 STORE_NOT_TRADING` on every call except `catalogue().list_stores()`.
 - Storefront webhook v2 types: `STOREFRONT_WEBHOOK_EVENT_TYPES`, `StorefrontWebhookEvent`, `parse_storefront_webhook_event()` and `is_storefront_webhook_event()`.
+- Docs: `expected` on a stock row is compared with the listed `available` (min(product, variant) for a variant capped by its product), read under the lock, and a `CONFLICT` row carries that current figure. The offers list holds only live offers your store pays for (audiences `EVERYONE` and `PAST_BUYERS`), so a page can be short.
 
 ## 2.1.0 (API 3.0.0)
 
