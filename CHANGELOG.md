@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0 (unreleased)
+## 2.3.0 (API 3.1.0) - 2026-12-21
 
 - **Webhooks v2 verification.** `verify_webhook_v2(raw_body, header, secrets, opts)` checks the `Waysdrop-Signature` header (`t=<unix s>,v1=<hex>[,v1=…]`, HMAC-SHA256 over `t + "." + raw_body`) in constant time (`subtle`), accepts any `v1` against any of your secrets (rotation), and refuses a timestamp more than 300 s (default) from now. `construct_webhook_event_v2` does the same and returns the parsed `WebhookEventV2`.
 - `WebhookSignatureError` with `reason: WebhookSignatureErrorReason` (`MissingHeader`, `NoSecrets`, `MalformedHeader`, `TimestampOutOfTolerance`, `SignatureMismatch`, `InvalidJson`; `as_str()` gives the spec's six codes).
