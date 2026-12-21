@@ -1,0 +1,25 @@
+{
+  "id": "evt_0193b2f4-1c2d-7a3b-9c4d-5e6f7a8b9c1a",
+  "type": "inventory.updated",
+  "apiVersion": "2026-11-25",
+  "createdAt": "2026-11-25T10:30:00.000Z",
+  "livemode": true,
+  "account": {
+    "id": "0193b2f4-0000-7000-8000-0000000acc01"
+  },
+  "sequence": 27,
+  "data": {
+    "object": {
+      "object": "inventory",
+      "id": "0193b2f4-0000-7000-8000-00000000b002:0193b2f4-0000-7000-8000-00000000e301",
+      "storeId": "0193b2f4-0000-7000-8000-00000000b001",
+      "branchId": "0193b2f4-0000-7000-8000-00000000b002",
+      "productId": "0193b2f4-0000-7000-8000-00000000e201",
+      "variantId": "0193b2f4-0000-7000-8000-00000000e301",
+      "sku": "BX-M-BLK",
+      "available": 3,
+      "stockState": "LOW_STOCK",
+      "updatedAt": "2026-11-25T10:30:00.000Z"
+    }
+  }
+}
