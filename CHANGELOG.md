@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 (unreleased)
+
+- **Webhooks v2 verification.** `verify_webhook_v2(raw_body, header, secrets, opts)` checks the `Waysdrop-Signature` header (`t=<unix s>,v1=<hex>[,v1=…]`, HMAC-SHA256 over `t + "." + raw_body`) in constant time (`subtle`), accepts any `v1` against any of your secrets (rotation), and refuses a timestamp more than 300 s (default) from now. `construct_webhook_event_v2` does the same and returns the parsed `WebhookEventV2`.
+- `WebhookSignatureError` with `reason: WebhookSignatureErrorReason` (`MissingHeader`, `NoSecrets`, `MalformedHeader`, `TimestampOutOfTolerance`, `SignatureMismatch`, `InvalidJson`; `as_str()` gives the spec's six codes).
+- Tested against the spec vectors (`fixtures/webhooks/v2/signature.json`) and vectors made with the server's own signer. The legacy `verify_signature` (`x-waysdrop-signature`) is unchanged. No new dependency.
+
 ## 2.2.0 (API 3.1.0)
 
 - **Storefront API** as `client.storefront()`, grouped as `catalogue()` (stores, branches, products, offers, product sync), `stock()` (read, and set with `expected`), `shoppers()` (sign-in code, verify, `me`), `orders()` (quote, create, get) and `returns()` (get, quote, book). Request and response types are `Storefront...` structs (a stock row, a bag item, a delivery and a sign-in contact are built so only valid shapes exist; server enums are open `String`s).

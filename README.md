@@ -347,6 +347,42 @@ assert!(verify_signature(raw_body, &sig, &api_key));
 let envelope = parse_webhook(raw_body).expect("valid json");
 ```
 
+### Webhooks v2
+
+An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webhooks/*`) carry a `Waysdrop-Signature` header and are verified with `verify_webhook_v2` / `construct_webhook_event_v2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verify_signature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
+
+| Function                                                           | Returns                                                                      |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `verify_webhook_v2(raw_body, header, secrets, opts)`               | `Ok(())` only if a signature matches and `t` is fresh, else `WebhookSignatureError` |
+| `construct_webhook_event_v2(raw_body, header, secrets, opts)`      | The same check, then the parsed `WebhookEventV2`                             |
+
+Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `v1` is lowercase hex `HMAC-SHA256(key = your endpoint secret "whsec_…", message = t + "." + rawBody)`. The timestamp is inside the MAC, so a captured request cannot be replayed once it is older than the tolerance (default 300 s either way: `VerifyWebhookV2Options { tolerance_seconds, now }`; `now` is unix **seconds**, for tests).
+
+**Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `&[current, previous]`. Empty entries are skipped.
+
+`WebhookSignatureError.reason` is a `WebhookSignatureErrorReason`, in the order the checks run: `MissingHeader`, `NoSecrets`, `MalformedHeader`, `TimestampOutOfTolerance`, `SignatureMismatch`, `InvalidJson` (only from `construct_webhook_event_v2`); `reason.as_str()` gives `MISSING_HEADER` and so on. Messages never include the body, the header or a secret. Every secret is compared with every signature in constant time.
+
+```rust
+use waysdrop::{construct_webhook_event_v2, VerifyWebhookV2Options};
+
+// `raw_body: &[u8]` is the exact bytes received; `header` is the Waysdrop-Signature value.
+match construct_webhook_event_v2(
+    raw_body,
+    header,
+    &[current_secret.as_str(), previous_secret.as_str()],
+    VerifyWebhookV2Options::default(),
+) {
+    Ok(event) => {
+        // Delivery is at least once: skip an event.id you already handled.
+        match event.event_type.as_str() {
+            "delivery.collected" => { /* event.data["object"] */ }
+            _ => { /* new types are added over time */ }
+        }
+    }
+    Err(err) => return respond_400(err.reason.as_str()),
+}
+```
+
 ---
 
 ## Types
