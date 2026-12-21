@@ -592,6 +592,8 @@ fn storefront_error_status_agrees_with_multi_stop() {
     assert_eq!(map["SHOPPER_TOKEN_INVALID"], 401);
     assert_eq!(map["STORE_NOT_TRADING"], 403);
     assert_eq!(map["PAYMENT_START_FAILED"], 503);
+    // Checkout confirm and buy-now session create answer 409, not 422.
+    assert_eq!(map["INSUFFICIENT_STOCK"], 409);
 }
 
 // 14. Webhooks: the five fixtures parse into the typed event; the type check accepts each and refuses the rest.
