@@ -6,6 +6,7 @@ mod storefront_types;
 mod types;
 mod client;
 mod webhooks;
+mod webhooks_v2;
 pub mod oauth;
 
 pub use money::{minor_units, parse_minor_units};
@@ -14,6 +15,11 @@ pub use storefront::*;
 pub use storefront_types::*;
 pub use types::*;
 pub use webhooks::{parse_webhook, verify_signature};
+pub use webhooks_v2::{
+    construct_webhook_event_v2, verify_webhook_v2, VerifyWebhookV2Options, WebhookAccount,
+    WebhookEventV2, WebhookSignatureError, WebhookSignatureErrorReason,
+    WEBHOOK_V2_DEFAULT_TOLERANCE_SECONDS, WEBHOOK_V2_SIGNATURE_HEADER,
+};
 pub use client::{WaysdropClient, WaysdropClientOptions};
 pub use error::{
     infer_base_url, infer_key_type, validate_api_key, ApiKeyType, RecipientPhoneRequired, WaysdropError,
