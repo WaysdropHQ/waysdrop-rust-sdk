@@ -216,6 +216,100 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 - **Money** is `MoneyWire` (`amount_minor` is an integer string). Use `parse_minor_units` (to `i128`) and `minor_units` (from `u64`); never parse it as a float.
 - **Reads:** `get_delivery` returns `engine`. A `V2` delivery (`is_v2()`) has `stops` (visiting order), `plan_version` and `outcome` (`All`, `Some` or `None` of the drop-offs completed, once delivered). `list_deliveries` items (`DeliveryListItem`) have `engine` and `stop_count`. Enums the server can extend (`kind`, `status`, `failed_reason`, price line `code`, `route_type`, `matching`) are `String`s with constants in `delivery_stop_kind`, `delivery_stop_status`, `failed_reason`, `price_line_code`, `route_type` and `courier_matching`.
 
+### Storefront (sell your own store on your own site)
+
+`client.storefront()` is the Storefront API (`/api/stores`, API 3.1.0): your account's own stores only, secret key only, from your server. Lists are `StorefrontPage<T>` (`items` and `page.next_cursor`; pass it back as `cursor`). Money is `MoneyWire` (read it with `parse_minor_units`). These routes never take the client's display currency: pass `currency` where a call has it. A malformed `idempotency_key` fails with `WaysdropError::InvalidInput` before any request. A shopper token is a `ShopperToken`: `ShopperToken::new("")` fails with `InvalidInput` (so a call cannot be made without one), its `Debug` prints `ShopperToken(***)`, and it travels as `X-Shopper-Token`, never in the URL.
+
+| Call | HTTP | Returns |
+| --- | --- | --- |
+| `catalogue().list_stores(page)` | `GET /api/stores` | `StorefrontPage<StorefrontStore>` |
+| `catalogue().get_store(store_id)` | `GET /api/stores/{storeId}` | `StorefrontStore` |
+| `catalogue().list_branches(store_id, page)` | `GET .../branches` | `StorefrontPage<StorefrontBranch>` |
+| `catalogue().list_products(store_id, params)` | `GET .../products` | `StorefrontPage<StorefrontProduct>` |
+| `catalogue().get_product(store_id, id_or_slug, currency)` | `GET .../products/{idOrSlug}` | `StorefrontProduct` |
+| `catalogue().list_offers(store_id, params)` | `GET .../offers` | `StorefrontPage<StorefrontOffer>` |
+| `catalogue().sync_products(store_id, &body, idempotency_key)` | `POST .../products/sync` | `StorefrontProductSyncResult` |
+| `stock().list(store_id, branch_id, page)` | `GET .../branches/{branchId}/stock` | `StorefrontPage<StorefrontBranchStock>` |
+| `stock().set(store_id, branch_id, &rows, idempotency_key)` | `PUT .../branches/{branchId}/stock` | `StorefrontStockPushResult` |
+| `shoppers().send_code(store_id, &body)` | `POST .../shoppers/login-code` | `StorefrontLoginCodeSent` |
+| `shoppers().verify(store_id, &body)` | `POST .../shoppers/verify` | `StorefrontShopperSession` |
+| `shoppers().me(store_id, &token, page)` | `GET .../shoppers/me` | `StorefrontShopper` |
+| `orders().quote(store_id, &body, Option<&token>)` | `POST .../quote` | `StorefrontBagQuote` |
+| `orders().create(store_id, &body, &token, idempotency_key)` | `POST .../orders` | `StorefrontOrderPlaced` |
+| `orders().get(store_id, order_id, Option<&token>)` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `returns().get(store_id, order_id, &token)` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
+| `returns().quote(store_id, order_id, &body, &token)` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
+| `returns().book(store_id, order_id, &body, &token, idempotency_key)` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
+
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue().list_stores()` (`err.code() == Some("STORE_NOT_TRADING")`).
+
+```rust
+use waysdrop::*;
+
+let sf = client.storefront();
+let store = "0193b2f4-0000-7000-8000-00000000b001";
+
+// Stock: send `expected` (the count you read) so a sale on Waysdrop since then is never undone.
+let rows = [StorefrontStockRow::by_sku("BX-M-BLK", 7).expected(5)];
+let pushed = sf.stock().set(store, store, &rows, &idempotency_key).await?;
+for row in pushed.items.iter().filter(|r| r.status == "CONFLICT") {
+    // row.index: Waysdrop's count is now row.available; read again
+}
+
+// Sign the shopper in, quote, order.
+let contact = StorefrontContact::Phone("+2348000000000".into());
+let sent = sf
+    .shoppers()
+    .send_code(store, &StorefrontLoginCodeRequest { contact: contact.clone(), shopper_ip: Some(ip) })
+    .await?;
+let session = sf
+    .shoppers()
+    .verify(store, &StorefrontVerifyRequest { contact, login_id: sent.login_id, code })
+    .await?;
+let token = &session.shopper_token;
+
+let items = vec![StorefrontBagItem::variant("0193b2f4-0000-7000-8000-00000000e301", 1)];
+let delivery = StorefrontDelivery::Now(StorefrontDeliveryNow {
+    address: Some(StorefrontAddressInput { address: Some("1 Example Road, Ikeja".into()), ..Default::default() }),
+    speed: Some(StorefrontDeliverySpeed::Standard),
+    notes: None,
+});
+let quote = sf
+    .orders()
+    .quote(store, &StorefrontQuoteRequest { items: items.clone(), codes: None, delivery: Some(delivery.clone()) }, Some(token))
+    .await?;
+
+let placed = sf
+    .orders()
+    .create(
+        store,
+        &StorefrontCreateOrderRequest {
+            items,
+            codes: None,
+            delivery,
+            expected_total_minor: quote.expected_total_minor,
+            currency: quote.currency,
+            pay_on_delivery: None,
+            return_url: "https://shop.example/thanks".into(),
+            cancel_url: "https://shop.example/bag".into(),
+        },
+        token,
+        &checkout_key, // one per checkout, reused on every retry
+    )
+    .await;
+match placed {
+    Ok(p) => { /* send the shopper to p.payment_url; on return, read the order: the return is not proof of payment */ }
+    Err(e) if e.code() == Some("TOTAL_CHANGED") => { /* quote again and show the new total */ }
+    Err(e) => return Err(e),
+}
+```
+
+- **One thing per request shape:** a stock row is built with `StorefrontStockRow::by_sku`, `by_variant_id` or `by_product_id` (exactly one identifier); a bag item is `StorefrontBagItem::variant` (with an optional `with_product_id`) or `::product`; a delivery is `StorefrontDelivery::Now` (no date or slot), `::Scheduled` (needs `date` and `slot`) or `::Pickup` (`branch_id` and `notes` only); a sign-in contact is `StorefrontContact::Phone` or `::Email`. Invalid combinations cannot be written.
+- **Open enums:** what the server sends back (`status`, `stock_state`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a decode. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
+- **Row results are not errors:** `stock().set()` and `catalogue().sync_products()` answer 200 even when rows fail; read each row's `status` and `error`.
+- **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.code()` reads it. `WaysdropError::Api` has no `Retry-After` field in this SDK: on a 429 (`LOGIN_RATE_LIMITED`, `QUOTE_RATE_LIMITED`, `PROMO_RATE_LIMITED`) back off yourself.
+- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `parse_storefront_webhook_event(raw)` decodes the typed `StorefrontWebhookEvent` (match on `payload`), and `is_storefront_webhook_event(&value, Some("inventory.updated"))` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
+
 ### Wallet & payments
 
 | Method                                    | HTTP                                            | Returns                   |

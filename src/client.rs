@@ -336,6 +336,20 @@ impl WaysdropClient {
         query: Option<HashMap<String, String>>,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value, WaysdropError> {
+        let pairs = query.map(|q| q.into_iter().collect::<Vec<_>>());
+        self.send(method, path, body, pairs, extra_headers).await
+    }
+
+    /// The transport of `client.storefront()`: query pairs keep their order and may repeat a
+    /// name (`tag=a&tag=b`), and the client's display currency is never added.
+    pub(crate) async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        query: Option<Vec<(String, String)>>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<Value, WaysdropError> {
         let url = format!("{}{}", self.base_url, path);
         let mut req = self.http.request(method.parse().unwrap(), &url);
         // A caller can never override auth: these two are always the client's own.
@@ -348,7 +362,7 @@ impl WaysdropClient {
         if let Some(id) = &self.correlation_id {
             req = req.header("X-Correlation-Id", id);
         }
-        if let Some(q) = query {
+        if let Some(q) = query.filter(|q| !q.is_empty()) {
             req = req.query(&q);
         }
         if let Some(b) = body {
@@ -391,6 +405,13 @@ impl WaysdropClient {
         Ok(parsed)
     }
 
+    /// The Storefront API (`/api/stores`, API 3.1.0): sell your own stores on your own site.
+    /// Secret key only. Its routes never take the client's display currency: pass `currency`
+    /// where a call has it.
+    pub fn storefront(&self) -> crate::storefront::Storefront<'_> {
+        crate::storefront::Storefront::new(self)
+    }
+
     fn with_currency(&self, mut body: Value, currency: Option<&str>) -> Value {
         let c = currency.or(self.display_currency.as_deref());
         if let (Some(cur), Value::Object(ref mut map)) = (c, &mut body) {
@@ -410,7 +431,7 @@ impl WaysdropClient {
 }
 
 /// `^[A-Za-z0-9_.:-]{1,255}$`. O(n).
-fn is_valid_idempotency_key(key: &str) -> bool {
+pub(crate) fn is_valid_idempotency_key(key: &str) -> bool {
     (1..=255).contains(&key.len())
         && key
             .bytes()
