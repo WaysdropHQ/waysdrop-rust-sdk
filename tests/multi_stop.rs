@@ -430,6 +430,42 @@ async fn bad_idempotency_keys_are_refused_before_any_request() {
     }
 }
 
+// ---------------------------------------------------------------- POST /api/request
+
+#[tokio::test]
+async fn create_delivery_request_with_key_sends_the_key() {
+    let (base, seen) = stub(201, ok(json!({"id": "p2p-1", "status": "PENDING", "deliveryId": "d-1"})), &[]).await;
+    let out = client(&base, None)
+        .create_delivery_request_with_key(json!({"origin": "Ikeja, Lagos"}), "order-48291", Some("NGN"))
+        .await
+        .unwrap();
+    let seen = seen.await.unwrap();
+    assert_eq!(seen.path(), "/api/request?currency=NGN");
+    assert_eq!(seen.header("idempotency-key"), Some("order-48291"));
+    assert_eq!(seen.json(), json!({"origin": "Ikeja, Lagos", "currency": "NGN"}));
+    assert_eq!(out.delivery_id.as_deref(), Some("d-1"));
+}
+
+#[tokio::test]
+async fn create_delivery_request_sends_no_key() {
+    let (base, seen) = stub(201, ok(json!({"id": "p2p-1", "status": "PENDING"})), &[]).await;
+    client(&base, None).create_delivery_request(json!({"origin": "Ikeja, Lagos"}), None).await.unwrap();
+    assert_eq!(seen.await.unwrap().header("idempotency-key"), None);
+}
+
+#[tokio::test]
+async fn create_delivery_request_with_a_bad_key_is_refused_before_any_request() {
+    let long = "x".repeat(256);
+    for bad in ["", "has space", long.as_str(), "emoji-✓"] {
+        // Nothing listens there: only a check before the request gives InvalidInput.
+        let err = client("http://127.0.0.1:9", None)
+            .create_delivery_request_with_key(json!({}), bad, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, WaysdropError::InvalidInput(_)), "key {bad:?}: {err:?}");
+    }
+}
+
 // ---------------------------------------------------------------- errors
 
 #[tokio::test]

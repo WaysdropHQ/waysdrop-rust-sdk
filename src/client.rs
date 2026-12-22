@@ -136,6 +136,8 @@ impl WaysdropClient {
             .await
     }
 
+    /// Create a delivery (`POST /api/request`). Every call creates one: use
+    /// [`Self::create_delivery_request_with_key`] to make a retry safe.
     pub async fn create_delivery_request(
         &self,
         body: Value,
@@ -143,6 +145,33 @@ impl WaysdropClient {
     ) -> Result<CreateDeliveryResponse, WaysdropError> {
         self.post_decoded("/api/request", self.with_currency(body, currency), currency)
             .await
+    }
+
+    /// [`Self::create_delivery_request`] with an idempotency key, which makes a retry safe: use
+    /// one per delivery and send the same one on every retry. A repeat returns the first
+    /// delivery and charges nothing again. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked
+    /// before any request with [`WaysdropError::InvalidInput`].
+    pub async fn create_delivery_request_with_key(
+        &self,
+        body: Value,
+        idempotency_key: &str,
+        currency: Option<&str>,
+    ) -> Result<CreateDeliveryResponse, WaysdropError> {
+        if !is_valid_idempotency_key(idempotency_key) {
+            return Err(WaysdropError::InvalidInput(
+                "idempotency_key must match ^[A-Za-z0-9_.:-]{1,255}$".into(),
+            ));
+        }
+        decode_value(
+            self.request(
+                "POST",
+                "/api/request",
+                Some(self.with_currency(body, currency)),
+                self.currency_query(currency),
+                &[("Idempotency-Key", idempotency_key)],
+            )
+            .await?,
+        )
     }
 
     pub async fn cancel_delivery_request(

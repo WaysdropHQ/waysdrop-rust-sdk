@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 (API 3.1.0) - 2026-12-23
+
+- **Safe retries on the single-delivery create.** New `create_delivery_request_with_key(body, idempotency_key, currency)` sends `Idempotency-Key` on `POST /api/request`. Use one per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again. Never reuse a key for another delivery. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked before any request, as on the other calls. Calls without a key are unchanged, and every one of them creates a delivery. A malformed key is `WaysdropError::InvalidInput`. `create_delivery_request(body, currency)` keeps its signature.
+
 ## 2.3.0 (API 3.1.0) - 2026-12-21
 
 - **Webhooks v2 verification.** `verify_webhook_v2(raw_body, header, secrets, opts)` checks the `Waysdrop-Signature` header (`t=<unix s>,v1=<hex>[,v1=…]`, HMAC-SHA256 over `t + "." + raw_body`) in constant time (`subtle`), accepts any `v1` against any of your secrets (rotation), and refuses a timestamp more than 300 s (default) from now. `construct_webhook_event_v2` does the same and returns the parsed `WebhookEventV2`.
