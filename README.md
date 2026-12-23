@@ -123,9 +123,12 @@ let pricing = client.get_pricing(
 | Method                                             | HTTP                           | Returns                  |
 | -------------------------------------------------- | ------------------------------ | ------------------------ |
 | `create_delivery_request(body, currency)`          | `POST /api/request`            | `CreateDeliveryResponse` |
+| `create_delivery_request_with_key(body, idempotency_key, currency)` | `POST /api/request` | `CreateDeliveryResponse` |
 | `cancel_delivery_request(delivery_id)`             | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
 | `list_deliveries(params: HashMap<String, String>)` | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `get_delivery(delivery_id, currency)`              | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
+
+To make a retry of a create safe, use `create_delivery_request_with_key` with one key per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
 
 ### Multi-stop deliveries
 
