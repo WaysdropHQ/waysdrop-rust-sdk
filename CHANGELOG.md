@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0 (API 3.1.0) - unreleased
+
+- **Price offers in the Storefront API.** `storefront().price_offers()`: `bounds`, `make`, `list`, `get`, `accept`, `counter`, `decline`, `withdraw`. A signed-in shopper offers your store a lower price on a product whose `takes_price_offers` is true. Every call takes the shopper token; those that change something also take an idempotency key and need a phone sign-in. Your store answers in Waysdrop.
+- **Buy at the agreed price.** `StorefrontBagItem::with_price_offer_id` on the items of `orders().quote` and `orders().create`, when the offer's `can_order` is true. It is sold at the agreed price or refused (`PRICE_OFFER_UNAVAILABLE`), never at the full price instead. Quote lines and order items have `price_source` (`LIST`, `OFFER`, `PRICE_OFFER`) and `price_offer_id`.
+- **Webhook `price_offer.updated`**: `StorefrontWebhookPayload::PriceOfferUpdated`. A `match` that lists every payload needs the new arm.
+- New error codes: `PRICE_OFFER_NOT_FOUND`, `PRICE_OFFER_CHANGED`, `PRICE_OFFER_REFUSED`, `PRICE_OFFER_LIMIT`, `PRICE_OFFER_UNAVAILABLE`, `PRICE_OFFER_IN_USE`.
+
 ## 2.4.0 (API 3.1.0) - 2026-12-23
 
 - **Safe retries on the single-delivery create.** New `create_delivery_request_with_key(body, idempotency_key, currency)` sends `Idempotency-Key` on `POST /api/request`. Use one per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again. Never reuse a key for another delivery. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked before any request, as on the other calls. Calls without a key are unchanged, and every one of them creates a delivery. A malformed key is `WaysdropError::InvalidInput`. `create_delivery_request(body, currency)` keeps its signature.

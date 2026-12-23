@@ -12,7 +12,8 @@ use waysdrop::{
     ListStorefrontProductsParams, ShopperToken, StorefrontAddressInput, StorefrontBagItem,
     StorefrontContact, StorefrontCreateOrderRequest, StorefrontDelivery, StorefrontDeliveryNow,
     StorefrontDeliveryScheduled, StorefrontDeliverySpeed, StorefrontLoginCodeRequest,
-    StorefrontPageParams, StorefrontPickup, StorefrontProductSyncRequest, StorefrontQuoteRequest,
+    StorefrontDeclinePriceOfferRequest, StorefrontMakePriceOfferRequest, StorefrontPageParams,
+    StorefrontPickup, StorefrontPriceOfferDeclineReason, StorefrontPriceOfferItem, StorefrontProductSyncRequest, StorefrontQuoteRequest,
     StorefrontReturnBookRequest, StorefrontReturnQuoteItem, StorefrontReturnQuoteRequest,
     StorefrontReturnReason, StorefrontStockRow, StorefrontSyncPrice, StorefrontSyncProduct,
     StorefrontVerifyRequest, StorefrontWebhookPayload, WaysdropClient, WaysdropClientOptions,
@@ -578,7 +579,7 @@ async fn errors_carry_the_code_and_extras() {
 // 13. STOREFRONT_ERROR_STATUS agrees with the multi-stop map on shared codes.
 #[test]
 fn storefront_error_status_agrees_with_multi_stop() {
-    assert_eq!(STOREFRONT_ERROR_STATUS.len(), 39);
+    assert_eq!(STOREFRONT_ERROR_STATUS.len(), 45);
     let multi: HashMap<&str, u16> = MULTI_STOP_ERROR_STATUS.iter().copied().collect();
     let mut seen = std::collections::HashSet::new();
     for (code, status) in STOREFRONT_ERROR_STATUS {
@@ -606,7 +607,14 @@ fn fixture(kind: &str) -> String {
 fn webhook_fixtures_parse_into_the_typed_event() {
     assert_eq!(
         STOREFRONT_WEBHOOK_EVENT_TYPES,
-        ["product.updated", "product.deleted", "inventory.updated", "offer.updated", "store.updated"]
+        [
+            "product.updated",
+            "product.deleted",
+            "inventory.updated",
+            "offer.updated",
+            "store.updated",
+            "price_offer.updated"
+        ]
     );
     for kind in STOREFRONT_WEBHOOK_EVENT_TYPES {
         let raw = fixture(kind);
@@ -634,6 +642,10 @@ fn webhook_fixtures_parse_into_the_typed_event() {
             ("offer.updated", StorefrontWebhookPayload::OfferUpdated { data }) => {
                 assert!(!data.object.id.is_empty());
             }
+            ("price_offer.updated", StorefrontWebhookPayload::PriceOfferUpdated { data }) => {
+                assert!(!data.object.product_id.is_empty());
+                assert_eq!(data.object.list_unit_price.currency, data.object.last_unit_price.currency);
+            }
             ("store.updated", StorefrontWebhookPayload::StoreUpdated { data }) => {
                 assert_eq!(data.object.reload, vec!["inventory"]);
             }
@@ -650,4 +662,111 @@ fn webhook_type_check_refuses_what_is_not_a_storefront_event() {
     assert!(!is_storefront_webhook_event(&json!({}), None));
     assert!(!is_storefront_webhook_event(&json!({"type": 7}), None));
     assert!(parse_storefront_webhook_event(br#"{"type":"order.created"}"#).is_err());
+}
+
+fn price_offer() -> Value {
+    json!({
+        "id": "o1", "status": "ACCEPTED", "branchId": STORE, "productId": "p1", "variantId": "v1",
+        "name": "Shirt", "image": null, "variantNames": ["Red"], "options": [], "quantity": 2,
+        "listUnitPrice": money("1000000"), "shopperLastPrice": money("900000"),
+        "storeLastPrice": money("950000"), "agreedUnitPrice": money("950000"), "replyBy": null,
+        "holdUntil": "2026-12-24T10:00:00.000Z",
+        "windows": {"storeReplyHours": 24, "customerReplyHours": 24, "holdHours": 24},
+        "declineReason": null, "counterRange": null, "actions": ["WITHDRAW"], "canOrder": true,
+        "orderId": null, "tryAgain": null,
+        "history": [{"by": "SHOPPER", "action": "OFFER", "unitPrice": money("900000"), "at": "2026-12-23T10:00:00.000Z"}],
+        "createdAt": "2026-12-23T10:00:00.000Z"
+    })
+}
+
+// Price offers: paths, headers and bodies; a malformed key sends nothing.
+#[tokio::test]
+async fn price_offers_paths_headers_and_bodies() {
+    let (base, log) = stub(200, ok(price_offer()), &[]).await;
+    let c = client(&base, Some("USD"));
+    let po = c.storefront().price_offers();
+    let t = token();
+    let got = po.get(STORE, "o1", &t).await.unwrap();
+    assert!(got.can_order);
+    assert_eq!(got.agreed_unit_price.unwrap().amount_minor, "950000");
+    let body = StorefrontMakePriceOfferRequest {
+        item: StorefrontPriceOfferItem::variant("v1", 2),
+        unit_price_minor: "900000".into(),
+        options: None,
+    };
+    po.make(STORE, &body, &t, "offer-1").await.unwrap();
+    po.accept(STORE, "o1", &t, "offer-1").await.unwrap();
+    po.counter(STORE, "o1", "950000", &t, "offer-1").await.unwrap();
+    po.decline(STORE, "o1", &Default::default(), &t, "offer-1").await.unwrap();
+    let why = StorefrontDeclinePriceOfferRequest {
+        reason: Some(StorefrontPriceOfferDeclineReason::PriceTooHigh),
+        note: Some("n".into()),
+    };
+    po.decline(STORE, "o1", &why, &t, "offer-1").await.unwrap();
+    po.withdraw(STORE, "o1", &t, "offer-1").await.unwrap();
+    assert!(matches!(
+        po.accept(STORE, "o1", &t, "bad key").await,
+        Err(WaysdropError::InvalidInput(_))
+    ));
+    let seen = log.lock().unwrap();
+    let at = format!("/api/stores/{STORE}/price-offers");
+    let lines: Vec<String> = seen.iter().map(Seen::line).collect();
+    assert_eq!(
+        lines,
+        [
+            format!("GET {at}/o1"),
+            format!("POST {at}"),
+            format!("POST {at}/o1/accept"),
+            format!("POST {at}/o1/counter"),
+            format!("POST {at}/o1/decline"),
+            format!("POST {at}/o1/decline"),
+            format!("POST {at}/o1/withdraw"),
+        ]
+    );
+    for (i, r) in seen.iter().enumerate() {
+        assert_eq!(r.header("x-shopper-token"), Some("shopper-token-example"));
+        assert_eq!(r.header("idempotency-key"), (i > 0).then_some("offer-1"));
+    }
+    assert_eq!(seen[1].json(), json!({"variantId": "v1", "quantity": 2, "unitPriceMinor": "900000"}));
+    assert_eq!(seen[3].json(), json!({"unitPriceMinor": "950000"}));
+    assert_eq!(seen[4].json(), json!({}));
+    assert_eq!(seen[5].json(), json!({"reason": "PRICE_TOO_HIGH", "note": "n"}));
+}
+
+#[tokio::test]
+async fn price_offers_bounds_and_list_decode() {
+    let bounds = json!({
+        "productId": "p1", "variantId": null, "quantity": 1, "listUnitPrice": money("1000000"),
+        "minUnitPrice": money("500000"), "maxUnitPrice": money("990000"), "step": money("100"),
+        "triesLeft": {"left": 3, "max": 3, "from": null},
+        "windows": {"storeReplyHours": 24, "customerReplyHours": 24, "holdHours": 24}
+    });
+    let (base, log) = stub(200, ok(bounds), &[]).await;
+    let c = client(&base, None);
+    let item = StorefrontPriceOfferItem::product("p1", 1);
+    let b = c.storefront().price_offers().bounds(STORE, &item, &token()).await.unwrap();
+    assert_eq!((b.tries_left.left, b.windows.hold_hours), (3, 24));
+    assert_eq!(
+        log.lock().unwrap()[0].line(),
+        format!("GET /api/stores/{STORE}/price-offers/bounds?productId=p1&quantity=1")
+    );
+    let page = json!({"items": [price_offer()], "page": {"limit": 5, "nextCursor": null}});
+    let (base, log) = stub(200, ok(page), &[]).await;
+    let c = client(&base, None);
+    let params = StorefrontPageParams { limit: Some(5), cursor: None };
+    let list = c.storefront().price_offers().list(STORE, Some(&params), &token()).await.unwrap();
+    assert_eq!(list.items[0].id, "o1");
+    assert_eq!(
+        log.lock().unwrap()[0].line(),
+        format!("GET /api/stores/{STORE}/price-offers?limit=5")
+    );
+}
+
+#[test]
+fn a_bag_item_carries_its_price_offer() {
+    let item = StorefrontBagItem::variant("v1", 2).with_price_offer_id("o1");
+    assert_eq!(
+        serde_json::to_value(item).unwrap(),
+        json!({"variantId": "v1", "quantity": 2, "priceOfferId": "o1"})
+    );
 }

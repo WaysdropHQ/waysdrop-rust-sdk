@@ -240,6 +240,11 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 | `orders().quote(store_id, &body, Option<&token>)` | `POST .../quote` | `StorefrontBagQuote` |
 | `orders().create(store_id, &body, &token, idempotency_key)` | `POST .../orders` | `StorefrontOrderPlaced` |
 | `orders().get(store_id, order_id, Option<&token>)` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `price_offers().bounds(store_id, &item, &token)` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
+| `price_offers().make(store_id, &body, &token, idempotency_key)` | `POST .../price-offers` | `StorefrontPriceOffer` |
+| `price_offers().list(store_id, page, &token)` | `GET .../price-offers` | `StorefrontPage<StorefrontPriceOffer>` |
+| `price_offers().get(store_id, offer_id, &token)` | `GET .../price-offers/{offerId}` | `StorefrontPriceOffer` |
+| `price_offers().accept` / `counter` / `decline` / `withdraw` | `POST .../price-offers/{offerId}/...` | `StorefrontPriceOffer` |
 | `returns().get(store_id, order_id, &token)` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
 | `returns().quote(store_id, order_id, &body, &token)` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns().book(store_id, order_id, &body, &token, idempotency_key)` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
@@ -311,7 +316,7 @@ match placed {
 - **Open enums:** what the server sends back (`status`, `stock_state`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a decode. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
 - **Row results are not errors:** `stock().set()` and `catalogue().sync_products()` answer 200 even when rows fail; read each row's `status` and `error`.
 - **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.code()` reads it. `WaysdropError::Api` has no `Retry-After` field in this SDK: on a 429 (`LOGIN_RATE_LIMITED`, `QUOTE_RATE_LIMITED`, `PROMO_RATE_LIMITED`) back off yourself.
-- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`). After you verify the signature of the raw body, `parse_storefront_webhook_event(raw)` decodes the typed `StorefrontWebhookEvent` (match on `payload`), and `is_storefront_webhook_event(&value, Some("inventory.updated"))` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
+- **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `parse_storefront_webhook_event(raw)` decodes the typed `StorefrontWebhookEvent` (match on `payload`), and `is_storefront_webhook_event(&value, Some("inventory.updated"))` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
 
 ### Wallet & payments
 
