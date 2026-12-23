@@ -1,5 +1,5 @@
 //! The Storefront API client (`client.storefront()`): `catalogue()`, `stock()`, `shoppers()`,
-//! `orders()` and `returns()`. Each call borrows the [`WaysdropClient`], sends no display
+//! `orders()`, `returns()` and `price_offers()`. Each call borrows the [`WaysdropClient`], sends no display
 //! currency, and checks an idempotency key before any request (a shopper token is checked
 //! when the [`ShopperToken`] is built, so a call cannot be made without a valid one).
 
@@ -20,7 +20,7 @@ type Query = Vec<(String, String)>;
 const SHOPPER_TOKEN_HEADER: &str = "X-Shopper-Token";
 const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
-/// `client.storefront()`: the five groups.
+/// `client.storefront()`: the six groups.
 #[derive(Clone, Copy)]
 pub struct Storefront<'a> {
     client: &'a WaysdropClient,
@@ -49,6 +49,10 @@ impl<'a> Storefront<'a> {
     /// An order's return: status, quote, booking.
     pub fn returns(&self) -> StorefrontReturns<'a> {
         StorefrontReturns { client: self.client }
+    }
+    /// Prices a shopper offers your store.
+    pub fn price_offers(&self) -> StorefrontPriceOffers<'a> {
+        StorefrontPriceOffers { client: self.client }
     }
 }
 
@@ -482,5 +486,144 @@ impl StorefrontReturns<'_> {
                 &[(SHOPPER_TOKEN_HEADER, shopper_token.expose()), key],
             )
             .await
+    }
+}
+
+// ---------------------------------------------------------------- price offers
+
+/// Prices a shopper offers your store ("offers" elsewhere are promotions). Your store answers in
+/// Waysdrop, not here. Every call needs the shopper token; those that change something also need
+/// an idempotency key (checked before any request) and a phone sign-in.
+#[derive(Clone, Copy)]
+pub struct StorefrontPriceOffers<'a> {
+    client: &'a WaysdropClient,
+}
+
+impl StorefrontPriceOffers<'_> {
+    fn path(store_id: &str, rest: &str) -> String {
+        store_path(store_id, &format!("/price-offers{rest}"))
+    }
+
+    async fn read<T: DeserializeOwned>(
+        &self,
+        path: String,
+        query: Query,
+        shopper_token: &ShopperToken,
+    ) -> Result<T, WaysdropError> {
+        self.client
+            .storefront_call("GET", path, None, query, &[(SHOPPER_TOKEN_HEADER, shopper_token.expose())])
+            .await
+    }
+
+    async fn write(
+        &self,
+        path: String,
+        body: Option<Value>,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let key = key_header(idempotency_key)?;
+        self.client
+            .storefront_call(
+                "POST",
+                path,
+                body,
+                Query::new(),
+                &[(SHOPPER_TOKEN_HEADER, shopper_token.expose()), key],
+            )
+            .await
+    }
+
+    /// `GET .../price-offers/bounds`: the prices the shopper may offer for an item.
+    pub async fn bounds(
+        &self,
+        store_id: &str,
+        item: &StorefrontPriceOfferItem,
+        shopper_token: &ShopperToken,
+    ) -> Result<StorefrontPriceOfferBounds, WaysdropError> {
+        self.read(Self::path(store_id, "/bounds"), item.query(), shopper_token).await
+    }
+
+    /// `POST .../price-offers`: offer the store a price. It can come back already answered.
+    pub async fn make(
+        &self,
+        store_id: &str,
+        body: &StorefrontMakePriceOfferRequest,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, "");
+        self.write(path, Some(body_of(body)?), shopper_token, idempotency_key).await
+    }
+
+    /// `GET .../price-offers`: the shopper's price offers at this store, newest first.
+    pub async fn list(
+        &self,
+        store_id: &str,
+        page: Option<&StorefrontPageParams>,
+        shopper_token: &ShopperToken,
+    ) -> Result<StorefrontPage<StorefrontPriceOffer>, WaysdropError> {
+        self.read(Self::path(store_id, ""), page_query(page), shopper_token).await
+    }
+
+    /// `GET .../price-offers/{offerId}`.
+    pub async fn get(
+        &self,
+        store_id: &str,
+        offer_id: &str,
+        shopper_token: &ShopperToken,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, &format!("/{}", seg(offer_id)));
+        self.read(path, Query::new(), shopper_token).await
+    }
+
+    /// Agree to the store's price.
+    pub async fn accept(
+        &self,
+        store_id: &str,
+        offer_id: &str,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, &format!("/{}/accept", seg(offer_id)));
+        self.write(path, None, shopper_token, idempotency_key).await
+    }
+
+    /// Answer the store with another price for one, within `counter_range`.
+    pub async fn counter(
+        &self,
+        store_id: &str,
+        offer_id: &str,
+        unit_price_minor: &str,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, &format!("/{}/counter", seg(offer_id)));
+        self.write(path, Some(json!({ "unitPriceMinor": unit_price_minor })), shopper_token, idempotency_key).await
+    }
+
+    /// End the offer. `StorefrontDeclinePriceOfferRequest::default()` gives no reason.
+    pub async fn decline(
+        &self,
+        store_id: &str,
+        offer_id: &str,
+        body: &StorefrontDeclinePriceOfferRequest,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, &format!("/{}/decline", seg(offer_id)));
+        self.write(path, Some(body_of(body)?), shopper_token, idempotency_key).await
+    }
+
+    /// Take the offer back, or give up an agreed price no order holds.
+    pub async fn withdraw(
+        &self,
+        store_id: &str,
+        offer_id: &str,
+        shopper_token: &ShopperToken,
+        idempotency_key: &str,
+    ) -> Result<StorefrontPriceOffer, WaysdropError> {
+        let path = Self::path(store_id, &format!("/{}/withdraw", seg(offer_id)));
+        self.write(path, None, shopper_token, idempotency_key).await
     }
 }

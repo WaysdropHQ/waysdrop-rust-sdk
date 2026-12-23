@@ -104,8 +104,18 @@ pub type StorefrontStockRowErrorCode = String;
 /// `SKU_OF_DELETED_PRODUCT`, `DUPLICATE_ROW`, `TRY_AGAIN`, `REFUSED`.
 pub type StorefrontSyncRowErrorCode = String;
 /// `INSUFFICIENT_STOCK`, `PRODUCT_UNAVAILABLE`, `STORE_UNAVAILABLE`, `DELIVERY_BLOCKED`,
-/// `PICKUP_UNAVAILABLE`, `INVALID_OPTIONS`.
+/// `PICKUP_UNAVAILABLE`, `INVALID_OPTIONS`, `PRICE_OFFER_UNAVAILABLE`.
 pub type StorefrontLineIssueCode = String;
+/// `LIST` (the store's price), `OFFER` (a deal, offer or gift), `PRICE_OFFER` (an agreed price).
+pub type StorefrontPriceSource = String;
+/// Why a price offer cannot be used on a line: `EXPIRED`, `QUANTITY_CHANGED`, `PRODUCT_CHANGED`,
+/// `CURRENCY`, `IN_USE`.
+pub type StorefrontPriceOfferMissReason = String;
+/// Open: `AWAITING_STORE`, `AWAITING_CUSTOMER`, `ACCEPTED`. Ended: `USED`, `LAPSED`, `DECLINED`,
+/// `WITHDRAWN`, `EXPIRED`, `CANCELLED`. Treat an unknown value as ended.
+pub type StorefrontPriceOfferStatus = String;
+/// `ACCEPT`, `COUNTER`, `DECLINE`, `WITHDRAW`.
+pub type StorefrontPriceOfferAction = String;
 /// `STORE_OFF`, `PICKUP`, `OVER_LIMIT`, `UNDER_MINIMUM`, `BUYER_BLOCKED`, `NOTHING_TO_COLLECT`,
 /// `PHONE_REQUIRED`, `UNAVAILABLE`.
 pub type StorefrontPodBlock = String;
@@ -265,6 +275,8 @@ pub struct StorefrontProduct {
     pub options: Vec<StorefrontProductOption>,
     pub variants: Vec<StorefrontVariant>,
     pub needs_choices: bool,
+    /// A signed-in shopper can offer a lower price now (`price_offers().make`).
+    pub takes_price_offers: bool,
     pub weight_grams: u32,
     pub updated_at: String,
 }
@@ -598,7 +610,7 @@ pub struct StorefrontAddressInput {
 }
 
 /// A product option choice on a bag item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontBagItemOption {
     pub option_id: String,
@@ -628,6 +640,8 @@ pub struct StorefrontBagItem {
     quantity: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<Vec<StorefrontBagItemOption>>,
+    #[serde(rename = "priceOfferId", skip_serializing_if = "Option::is_none")]
+    price_offer_id: Option<String>,
 }
 
 impl StorefrontBagItem {
@@ -636,6 +650,7 @@ impl StorefrontBagItem {
             target: BagItemTarget::Variant { variant_id: variant_id.into(), product_id: None },
             quantity,
             options: None,
+            price_offer_id: None,
         }
     }
     pub fn product(product_id: impl Into<String>, quantity: u32) -> Self {
@@ -643,6 +658,7 @@ impl StorefrontBagItem {
             target: BagItemTarget::Product { product_id: product_id.into() },
             quantity,
             options: None,
+            price_offer_id: None,
         }
     }
     /// The product of a variant line; no effect on a product line (which already has it).
@@ -654,6 +670,13 @@ impl StorefrontBagItem {
     }
     pub fn with_options(mut self, options: Vec<StorefrontBagItemOption>) -> Self {
         self.options = Some(options);
+        self
+    }
+    /// Buy at the price agreed on this offer ([`StorefrontPriceOffer::can_order`]). Needs the
+    /// shopper token and the offer's own variant, options and quantity. The line is sold at the
+    /// agreed price or refused, never at the full price instead.
+    pub fn with_price_offer_id(mut self, price_offer_id: impl Into<String>) -> Self {
+        self.price_offer_id = Some(price_offer_id.into());
         self
     }
 }
@@ -756,6 +779,8 @@ pub struct StorefrontLineIssue {
     pub code: StorefrontLineIssueCode,
     pub message: String,
     pub available: Option<i64>,
+    /// Only on `PRICE_OFFER_UNAVAILABLE`.
+    pub reason: Option<StorefrontPriceOfferMissReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -776,6 +801,9 @@ pub struct StorefrontBagLine {
     pub gross: MoneyWire,
     pub discount: MoneyWire,
     pub net: MoneyWire,
+    pub price_source: StorefrontPriceSource,
+    /// Set only when `price_source` is `PRICE_OFFER`.
+    pub price_offer_id: Option<String>,
     pub gift_offer_id: Option<String>,
     pub issue: Option<StorefrontLineIssue>,
 }
@@ -1032,6 +1060,8 @@ pub struct StorefrontOrderItem {
     pub name: String,
     pub quantity: u32,
     pub gift: bool,
+    pub price_source: StorefrontPriceSource,
+    pub price_offer_id: Option<String>,
     pub total: Option<MoneyWire>,
 }
 
@@ -1189,15 +1219,168 @@ pub struct StorefrontReturnBookRequest {
     pub reason: StorefrontReturnReason,
 }
 
+// ---------------------------------------------------------------- price offers
+
+/// How long each side has to answer, and how long an agreed price is held.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontPriceOfferWindows {
+    pub store_reply_hours: u32,
+    pub customer_reply_hours: u32,
+    pub hold_hours: u32,
+}
+
+/// Offers left today on a product; `from` is when the next opens, with none left.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StorefrontPriceOfferTriesLeft {
+    pub left: u32,
+    pub max: u32,
+    pub from: Option<String>,
+}
+
+/// The prices a shopper may offer for an item. `min_unit_price` is Waysdrop's rule for every
+/// store, never the store's own lowest price.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontPriceOfferBounds {
+    pub product_id: String,
+    pub variant_id: Option<String>,
+    pub quantity: u32,
+    pub list_unit_price: MoneyWire,
+    pub min_unit_price: MoneyWire,
+    pub max_unit_price: MoneyWire,
+    pub step: MoneyWire,
+    pub tries_left: StorefrontPriceOfferTriesLeft,
+    pub windows: StorefrontPriceOfferWindows,
+}
+
+/// What an offer is for: a variant, or a product without variants. Built with [`Self::variant`]
+/// or [`Self::product`], so one of the two is always named.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StorefrontPriceOfferItem {
+    #[serde(flatten)]
+    target: BagItemTarget,
+    quantity: u32,
+}
+
+impl StorefrontPriceOfferItem {
+    pub fn variant(variant_id: impl Into<String>, quantity: u32) -> Self {
+        Self {
+            target: BagItemTarget::Variant { variant_id: variant_id.into(), product_id: None },
+            quantity,
+        }
+    }
+    pub fn product(product_id: impl Into<String>, quantity: u32) -> Self {
+        Self { target: BagItemTarget::Product { product_id: product_id.into() }, quantity }
+    }
+    pub(crate) fn query(&self) -> Vec<(String, String)> {
+        let (name, id) = match &self.target {
+            BagItemTarget::Variant { variant_id, .. } => ("variantId", variant_id),
+            BagItemTarget::Product { product_id } => ("productId", product_id),
+        };
+        vec![(name.into(), id.clone()), ("quantity".into(), self.quantity.to_string())]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontMakePriceOfferRequest {
+    #[serde(flatten)]
+    pub item: StorefrontPriceOfferItem,
+    /// The price for ONE, in minor units of the listed price's currency.
+    pub unit_price_minor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<StorefrontBagItemOption>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StorefrontPriceOfferDeclineReason {
+    PriceTooHigh,
+    Other,
+}
+
+/// Both fields are optional; a `note` (at most 200 characters) needs a `reason`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct StorefrontDeclinePriceOfferRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StorefrontPriceOfferDeclineReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StorefrontPriceOfferRange {
+    pub min: MoneyWire,
+    pub max: MoneyWire,
+}
+
+/// Whether the shopper can make another offer on the item, and `from` when.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StorefrontPriceOfferTryAgain {
+    pub allowed: bool,
+    pub from: Option<String>,
+    pub reason: Option<String>,
+    pub left: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontPriceOfferStep {
+    /// `SHOPPER`, `STORE` or `SYSTEM`.
+    pub by: String,
+    pub action: String,
+    pub unit_price: Option<MoneyWire>,
+    pub at: String,
+}
+
+/// A price negotiated for one item: for exactly this variant, options and quantity.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontPriceOffer {
+    pub id: String,
+    pub status: StorefrontPriceOfferStatus,
+    /// The store or branch that sells the item.
+    pub branch_id: String,
+    pub product_id: String,
+    pub variant_id: Option<String>,
+    pub name: String,
+    pub image: Option<String>,
+    pub variant_names: Vec<String>,
+    pub options: Vec<StorefrontBagItemOption>,
+    pub quantity: u32,
+    pub list_unit_price: MoneyWire,
+    pub shopper_last_price: Option<MoneyWire>,
+    pub store_last_price: Option<MoneyWire>,
+    pub agreed_unit_price: Option<MoneyWire>,
+    /// Whoever's turn it is answers before this.
+    pub reply_by: Option<String>,
+    /// The agreed price can be bought until this.
+    pub hold_until: Option<String>,
+    pub windows: StorefrontPriceOfferWindows,
+    pub decline_reason: Option<String>,
+    pub counter_range: Option<StorefrontPriceOfferRange>,
+    /// What the shopper can do now.
+    pub actions: Vec<StorefrontPriceOfferAction>,
+    /// Send the id with [`StorefrontBagItem::with_price_offer_id`] to buy at the agreed price.
+    pub can_order: bool,
+    /// The unpaid order holding the price; when it is cancelled the price is free again.
+    pub order_id: Option<String>,
+    pub try_again: Option<StorefrontPriceOfferTryAgain>,
+    pub history: Vec<StorefrontPriceOfferStep>,
+    pub created_at: String,
+}
+
 // ---------------------------------------------------------------- webhooks (v2)
 
 /// The Storefront webhook v2 event types, in this order.
-pub const STOREFRONT_WEBHOOK_EVENT_TYPES: [&str; 5] = [
+pub const STOREFRONT_WEBHOOK_EVENT_TYPES: [&str; 6] = [
     "product.updated",
     "product.deleted",
     "inventory.updated",
     "offer.updated",
     "store.updated",
+    "price_offer.updated",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1249,6 +1432,27 @@ pub struct StorefrontStoreEventObject {
     pub updated_at: String,
 }
 
+/// A price offer after one change. It never says who the shopper is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontPriceOfferEventObject {
+    pub id: String,
+    pub store_id: String,
+    pub product_id: String,
+    pub variant_id: Option<String>,
+    pub quantity: u32,
+    pub status: StorefrontPriceOfferStatus,
+    /// Who answers next: `SHOPPER`, `STORE`, or `None`.
+    pub turn: Option<String>,
+    pub list_unit_price: MoneyWire,
+    /// The last price for one that either side named.
+    pub last_unit_price: MoneyWire,
+    pub agreed_unit_price: Option<MoneyWire>,
+    pub reply_by: Option<String>,
+    pub hold_until: Option<String>,
+    pub updated_at: String,
+}
+
 /// `data` of a webhook event: the one `object`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StorefrontEventData<T> {
@@ -1274,6 +1478,8 @@ pub enum StorefrontWebhookPayload {
     OfferUpdated { data: StorefrontEventData<StorefrontOfferEventObject> },
     #[serde(rename = "store.updated")]
     StoreUpdated { data: StorefrontEventData<StorefrontStoreEventObject> },
+    #[serde(rename = "price_offer.updated")]
+    PriceOfferUpdated { data: StorefrontEventData<StorefrontPriceOfferEventObject> },
 }
 
 /// The v2 envelope. Verify the signature of the raw body first.
