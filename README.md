@@ -158,6 +158,8 @@ let pricing = client.get_pricing(
 
 To make a retry of a create safe, use `create_delivery_request_with_key` with one key per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
 
+A new delivery's answer has `engine` (`V2`), `payment` (your part: `status`, `method`, `due`, `debits`) and `quote.total` (the whole fee). All three are `None` when `externalReference` matched an older delivery.
+
 ### Multi-stop deliveries
 
 Up to 10 pickups and 20 drop-offs (21 stops) as **one delivery for one courier**. Quote first (free), then book the quote, or book the stops directly. Secret key only.
@@ -342,7 +344,7 @@ match placed {
 }
 ```
 
-**Sign-in.** A shopper token ends 30 minutes after its last use, and at the latest 2 hours after sign-in. It never changes. On staging the code is always `000000`. When the shopper signs out of your site, end the token:
+**Sign-in.** A shopper token ends 30 minutes after its last use (`expires_at`), and at the latest 2 hours after sign-in (`session_ends_at`). It never changes. On staging the code is always `000000`. When the shopper signs out of your site, end the token:
 
 ```rust
 match sf.shoppers().sign_out(store, token).await {
@@ -381,7 +383,19 @@ loop {
 
 It lists the orders of the store and its branches placed with any of your account's API keys, newest first, with nothing about the shopper.
 
-**Match the payment.** The shopper comes back to your `return_url` with `?ref=<payment reference>`, and each order of `orders().list` carries its `payment_reference` and `checkout_id`. Coming back is not proof of payment: read the order.
+**Match the payment.** `orders().create` gives a `checkout_id` and a `payment_reference`. Save them: the shopper comes back to your `return_url` with `?ref=<payment reference>`, and orders carry both. Coming back is not proof of payment: read the order.
+
+**Sell from a branch.** A product's own ids sell from the main store. To sell from a branch, quote and order with the ids of its stock row:
+
+```rust
+let stock = sf.stock().list(store, branch, None).await?;
+let row = stock.items.iter().find(|r| r.sku.as_deref() == Some("BX-M-BLK") && r.stock_state != "SOLD_OUT");
+let item = row.and_then(|r| match (&r.branch_variant_id, &r.branch_product_id) {
+    (Some(variant), _) => Some(StorefrontBagItem::variant(variant, 1)),
+    (None, Some(product)) => Some(StorefrontBagItem::product(product, 1)),
+    (None, None) => None,
+});
+```
 
 - **One thing per request shape:** a stock row is built with `StorefrontStockRow::by_sku`, `by_variant_id` or `by_product_id` (exactly one identifier); a bag item is `StorefrontBagItem::variant` (with an optional `with_product_id`) or `::product`; a delivery is `StorefrontDelivery::Now` (no date or slot), `::Scheduled` (needs `date` and `slot`) or `::Pickup` (`branch_id` and `notes` only); a sign-in contact is `StorefrontContact::Phone` or `::Email`. Invalid combinations cannot be written.
 - **Open enums:** what the server sends back (`status`, `stock_state`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a decode. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.

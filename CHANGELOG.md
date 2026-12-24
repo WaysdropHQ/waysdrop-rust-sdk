@@ -17,6 +17,12 @@
 - **Sign a shopper out.** `storefront().shoppers().sign_out(store_id, &token)` ends the token at once. A token ends 30 minutes after its last use, at the latest 2 hours after sign-in.
 - **Clearer errors.** `WaysdropError` has `errors()` (each wrong field of a `VALIDATION_FAILED`), `next_step()`, `correlation_id()` and `retry_after_seconds()`. The `Api` variant has the same fields as before: the client also puts the call's id and the wait in `details` (`correlationId`, `retryAfterSeconds`), so `details` can be set where it was `None`.
 - **Every error code.** New `COMMON_ERROR_STATUS` (any `/api/*` call) and `DELIVERY_REQUEST_ERROR_STATUS`. `STOREFRONT_ERROR_STATUS` has every code a quote, an order, a sign-in or a price offer can answer; `PRICING_UNAVAILABLE` is 503 there, and 422 on deliveries and return quotes.
+- **Sell from a branch.** Stock rows have `branch_product_id` and `branch_variant_id`: quote and order with them.
+- **Match payments.** `checkout_id` and `payment_reference` on a placed order, the order list, `orders().get` and `me`.
+- **Sign-in times.** `session_ends_at` on `verify` and `me`, and `expires_at` on `me`.
+- **Holidays.** `closed_until` on stores and branches, `closed_until` and `closed_until_label` on a quote's `opening`.
+- **`create_delivery_request` answers are typed further:** `engine`, `payment` (`DeliveryRequestPayment`) and `quote`.
+- **Breaking for code that builds these structs by hand** or destructures them without `..` (tests and mocks, mostly): `StorefrontHours`, `StorefrontBranchStock`, `StorefrontShipmentOpening`, `StorefrontShopperSession`, `StorefrontShopper`, `StorefrontOrderSummary`, `StorefrontOrderPlaced` and `CreateDeliveryResponse` have new fields. Reading them is unchanged, and an answer without the new fields still decodes.
 - `lon()` on a branch's `location`, `kind()` on a quote's offers and progress, and the refund states `DECLINED` and `NEEDS_SUPPORT`.
 - **Deprecated:** `WalletDebitFx::source`. It is still sent; don't use it.
 - Docs: `STORE_NOT_TRADING` does not stop `me`, `sign_out`, order reads, returns or reading price offers.

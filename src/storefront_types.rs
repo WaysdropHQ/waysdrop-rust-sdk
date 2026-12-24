@@ -172,8 +172,11 @@ pub struct StorefrontOpeningDay {
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontHours {
     pub open_now: Option<bool>,
+    /// False while suspended, switched off or "Unavailable", and during a planned holiday.
     pub taking_orders: bool,
     pub opens_at: Option<String>,
+    /// During a holiday the store planned: when it opens again.
+    pub closed_until: Option<String>,
     pub timezone: String,
     pub opening_hours: Vec<StorefrontOpeningDay>,
 }
@@ -385,6 +388,12 @@ pub struct ListStorefrontOffersParams {
 pub struct StorefrontBranchStock {
     pub product_id: Option<String>,
     pub variant_id: Option<String>,
+    /// This branch's own id for the product. To sell from this branch, quote and order with
+    /// `branch_variant_id`, or with this one when that is `None`. The store's own ids sell
+    /// from the main store.
+    pub branch_product_id: Option<String>,
+    /// This branch's own variant id; `None` for a product without variants.
+    pub branch_variant_id: Option<String>,
     pub sku: Option<String>,
     pub available: Option<i64>,
     pub stock_state: StorefrontStockState,
@@ -842,6 +851,10 @@ pub struct StorefrontShipmentOpening {
     pub is_open_now: Option<bool>,
     pub opens_at: Option<String>,
     pub opens_label: Option<String>,
+    /// During a planned holiday, when the seller is back. It takes no orders until then.
+    pub closed_until: Option<String>,
+    /// The same in the seller's time, ready to show.
+    pub closed_until_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1004,7 +1017,11 @@ pub struct StorefrontVerifyRequest {
 pub struct StorefrontShopperSession {
     /// Pass it by reference to the calls that take a shopper.
     pub shopper_token: ShopperToken,
+    /// When the token ends if it is not used again: 30 minutes after its last use. Every call
+    /// with the token moves it, never past `session_ends_at`.
     pub expires_at: String,
+    /// When it ends however much it is used: 2 hours after sign-in.
+    pub session_ends_at: Option<String>,
     pub can_order: bool,
 }
 
@@ -1023,6 +1040,10 @@ pub struct StorefrontOrderSummary {
     pub total: MoneyWire,
     /// `PENDING`, `PAID`, `PAY_ON_DELIVERY`, `NOT_PAID`, `REFUNDING`, `REFUNDED` (open).
     pub payment: String,
+    /// Orders paid together share it, and the webhooks carry it. `None` on an old order.
+    pub checkout_id: Option<String>,
+    /// The `ref` your return page gets. Orders paid together share it. `None` on an old order.
+    pub payment_reference: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1038,6 +1059,10 @@ pub struct StorefrontShopper {
     pub phone: Option<String>,
     pub email: Option<String>,
     pub can_order: bool,
+    /// When the shopper token ends if it is not used again, as this call left it.
+    pub expires_at: Option<String>,
+    /// When it ends however much it is used: 2 hours after sign-in.
+    pub session_ends_at: Option<String>,
     pub orders: StorefrontShopperOrders,
 }
 
@@ -1095,10 +1120,6 @@ pub struct ListStorefrontOrdersParams {
 pub struct StorefrontOrderListItem {
     #[serde(flatten)]
     pub summary: StorefrontOrderSummary,
-    /// Orders paid together share it, and the webhooks carry it. `None` on an old order.
-    pub checkout_id: Option<String>,
-    /// The `ref` your return page gets. Orders paid together share it. `None` on an old order.
-    pub payment_reference: Option<String>,
     /// The last change to the order, its delivery or its refund: what `updated_since` asks.
     pub updated_at: String,
 }
@@ -1138,6 +1159,10 @@ pub struct StorefrontPlacedOrder {
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontOrderPlaced {
     pub orders: Vec<StorefrontPlacedOrder>,
+    /// The payment these orders share. Save it: orders and webhooks carry it too.
+    pub checkout_id: Option<String>,
+    /// The `ref` your return page gets. Save it to match the shopper who comes back.
+    pub payment_reference: Option<String>,
     pub total: MoneyWire,
     pub due_now: MoneyWire,
     pub due_on_delivery: MoneyWire,

@@ -9,9 +9,11 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde_json::{json, Value};
 use support::{api_error, in_turn, ok, text, Reply, Stub};
 use waysdrop::{
-    ListStorefrontOrdersParams, ShopperToken, WaysdropClient, WaysdropClientOptions, WaysdropError,
-    COMMON_ERROR_STATUS, DELIVERY_REQUEST_ERROR_STATUS, MULTI_STOP_ERROR_STATUS,
-    STOREFRONT_ERROR_STATUS,
+    ListStorefrontOrdersParams, ShopperToken, StorefrontBagItem, StorefrontBranchStock,
+    StorefrontContact, StorefrontCreateOrderRequest, StorefrontDelivery, StorefrontHours,
+    StorefrontPickup, StorefrontShipmentOpening, StorefrontVerifyRequest, WaysdropClient,
+    WaysdropClientOptions, WaysdropError, COMMON_ERROR_STATUS, DELIVERY_REQUEST_ERROR_STATUS,
+    MULTI_STOP_ERROR_STATUS, STOREFRONT_ERROR_STATUS,
 };
 
 const API_KEY: &str =
@@ -75,10 +77,10 @@ async fn orders_list_sends_the_path_the_query_and_no_shopper_token() {
     };
     let page = orders.list(STORE, Some(&params)).await.unwrap();
     assert_eq!(page.items[0].summary.order_id, "o1");
-    assert_eq!(page.items[0].checkout_id.as_deref(), Some("c1"));
-    assert_eq!(page.items[0].payment_reference, None);
+    assert_eq!(page.items[0].summary.checkout_id.as_deref(), Some("c1"));
+    assert_eq!(page.items[0].summary.payment_reference, None);
     assert_eq!(page.items[0].updated_at, "2026-12-10T10:04:00.000Z");
-    assert_eq!(page.items[1].checkout_id, None);
+    assert_eq!(page.items[1].summary.checkout_id, None);
     assert_eq!(page.items[1].summary.status, "A_NEW_STATUS");
 
     params.updated_since = Some("2026-12-01T01:00:00+01:00".into());
@@ -334,4 +336,156 @@ fn the_code_tables_name_each_code_once_and_agree() {
     ] {
         assert_eq!(map[code], status, "{code}");
     }
+}
+
+/// The data of a successful answer, decoded as `T`.
+fn decode<T: serde::de::DeserializeOwned>(data: Value) -> T {
+    serde_json::from_value(data).unwrap()
+}
+
+#[test]
+fn holidays_and_branch_ids_decode_and_may_be_missing() {
+    let hours = json!({"openNow": false, "takingOrders": false, "opensAt": null,
+        "closedUntil": "2026-12-27T07:00:00.000Z", "timezone": "Africa/Lagos", "openingHours": []});
+    assert_eq!(
+        decode::<StorefrontHours>(hours).closed_until.as_deref(),
+        Some("2026-12-27T07:00:00.000Z")
+    );
+
+    let opening: StorefrontShipmentOpening = decode(json!({"isOpenNow": false, "opensAt": null,
+        "opensLabel": null, "closedUntil": "2026-12-27T07:00:00.000Z", "closedUntilLabel": "Sun 8:00 AM"}));
+    assert_eq!(opening.closed_until_label.as_deref(), Some("Sun 8:00 AM"));
+    assert!(opening.closed_until.is_some());
+
+    let mut row = json!({"productId": "p1", "variantId": "v1", "branchProductId": "bp1",
+        "branchVariantId": "bv1", "sku": null, "available": 3, "stockState": "IN_STOCK"});
+    let full: StorefrontBranchStock = decode(row.clone());
+    assert_eq!(
+        (
+            full.branch_product_id.as_deref(),
+            full.branch_variant_id.as_deref()
+        ),
+        (Some("bp1"), Some("bv1"))
+    );
+    row.as_object_mut()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("branch"));
+    let older: StorefrontBranchStock = decode(row);
+    assert_eq!(
+        (older.branch_product_id, older.branch_variant_id),
+        (None, None)
+    );
+}
+
+#[tokio::test]
+async fn sign_in_times_and_payment_ids_arrive_with_each_answer() {
+    let summary = order_list_item(json!("c1"), "CONFIRMED");
+    let server = in_turn(vec![
+        ok(json!({"shopperToken": "t", "expiresAt": "e1", "sessionEndsAt": "s1", "canOrder": true})),
+        ok(json!({"name": null, "phone": null, "email": null, "canOrder": true, "expiresAt": "e2",
+            "sessionEndsAt": "s2", "orders": {"items": [summary], "page": {"limit": 20, "nextCursor": null}}})),
+        ok(json!({"orders": [], "checkoutId": "c2", "paymentReference": "PAY-2",
+            "total": {"amountMinor": "1", "currency": "NGN"}, "dueNow": {"amountMinor": "1", "currency": "NGN"},
+            "dueOnDelivery": {"amountMinor": "0", "currency": "NGN"}, "paymentUrl": null,
+            "cancelUrlUsed": null, "payBefore": null})),
+    ])
+    .await;
+    let client = client(&server);
+    let storefront = client.storefront();
+    let session = storefront
+        .shoppers()
+        .verify(
+            STORE,
+            &StorefrontVerifyRequest {
+                contact: StorefrontContact::Email("shopper@example.com".into()),
+                login_id: "l1".into(),
+                code: "000000".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.session_ends_at.as_deref(), Some("s1"));
+    let me = storefront
+        .shoppers()
+        .me(STORE, &session.shopper_token, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (me.expires_at.as_deref(), me.session_ends_at.as_deref()),
+        (Some("e2"), Some("s2"))
+    );
+    assert_eq!(me.orders.items[0].checkout_id.as_deref(), Some("c1"));
+    assert_eq!(me.orders.items[0].payment_reference, None);
+    let request = StorefrontCreateOrderRequest {
+        items: vec![StorefrontBagItem::variant("v1", 1)],
+        codes: None,
+        delivery: StorefrontDelivery::Pickup(StorefrontPickup::default()),
+        expected_total_minor: "1".into(),
+        currency: "NGN".into(),
+        pay_on_delivery: None,
+        return_url: "https://shop.example/thanks".into(),
+        cancel_url: "https://shop.example/bag".into(),
+    };
+    let placed = storefront
+        .orders()
+        .create(STORE, &request, &session.shopper_token, "k1")
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            placed.checkout_id.as_deref(),
+            placed.payment_reference.as_deref()
+        ),
+        (Some("c2"), Some("PAY-2"))
+    );
+}
+
+#[tokio::test]
+async fn a_created_delivery_says_what_you_paid_and_an_older_match_says_nothing() {
+    let naira = |minor: &str| json!({"amountMinor": minor, "currency": "NGN"});
+    let server = in_turn(vec![
+        ok(json!({"id": "d1", "status": "PENDING", "engine": "V2", "quote": {"total": naira("500000")},
+            "payment": {"status": "PAID", "method": "WALLET", "walletChannel": "MERCHANT", "reference": "PAY-1",
+                "due": naira("500000"), "debits": [{"amount": naira("500000"), "covers": naira("500000"), "fx": {}}],
+                "packageValue": {"amount": naira("100"), "debits": []}}})),
+        ok(json!({"id": "d1", "status": "PENDING", "payment": {"status": "A_NEW_STATUS"}, "quote": {"total": null}})),
+        ok(json!({"id": "d0", "status": "DELIVERED"})),
+    ])
+    .await;
+    let client = client(&server);
+    let created = client
+        .create_delivery_request(json!({}), None)
+        .await
+        .unwrap();
+    assert_eq!(created.engine.as_deref(), Some("V2"));
+    let payment = created.payment.unwrap();
+    assert_eq!(
+        (payment.status.as_str(), payment.method.as_deref()),
+        ("PAID", Some("WALLET"))
+    );
+    assert_eq!(payment.debits.unwrap()[0].covers.amount_minor, "500000");
+    assert_eq!(payment.package_value.unwrap().amount.amount_minor, "100");
+    assert_eq!(created.quote.unwrap().total.unwrap().amount_minor, "500000");
+
+    let retried = client
+        .create_delivery_request_with_key(json!({}), "k1", None)
+        .await
+        .unwrap();
+    let payment = retried.payment.unwrap();
+    assert_eq!(
+        (payment.status.as_str(), payment.method, payment.due),
+        ("A_NEW_STATUS", None, None)
+    );
+    assert_eq!(retried.quote.unwrap().total, None);
+
+    let older = client
+        .create_delivery_request(json!({}), None)
+        .await
+        .unwrap();
+    assert!(older.engine.is_none() && older.payment.is_none() && older.quote.is_none());
+    // Serialised, an answer without them looks as it did before.
+    let back = serde_json::to_value(&older).unwrap();
+    assert!(["engine", "payment", "quote"]
+        .iter()
+        .all(|key| back.get(key).is_none()));
 }
