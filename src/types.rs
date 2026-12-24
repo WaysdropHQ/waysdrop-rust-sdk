@@ -312,6 +312,17 @@ pub struct CancelDeliveryResponse {
     pub delivery: HashMap<String, String>,
 }
 
+/// The answer of `resend_collection_link`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ResendCollectionLinkResponse {
+    /// Where the new link went: `SMS`, `WHATSAPP`, `EMAIL`. Ignore a channel you don't know.
+    pub sent_to: Vec<String>,
+    /// When the new link stops working (ISO 8601).
+    pub expires_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MerchantWallet {
     pub id: String,

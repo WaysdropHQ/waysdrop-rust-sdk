@@ -14,7 +14,7 @@ use crate::types::{
     decode_value, AccountSummary, CancelDeliveryResponse, CityLocation, ConvertCurrencyResponse,
     CountryLocation, CreateDeliveryResponse, DeliveryDetail, DeliveryPackage, ExchangeRateResponse,
     FleetType, ListDeliveriesResponse, MerchantWallet, PaymentCheckoutResponse, PricingResponse,
-    RouteDataResponse, StateLocation,
+    ResendCollectionLinkResponse, RouteDataResponse, StateLocation,
 };
 
 pub struct WaysdropClient {
@@ -195,6 +195,18 @@ impl WaysdropClient {
             None,
         )
         .await
+    }
+
+    /// Send the pickup contact a new link to confirm the courier's code, with no app
+    /// (`POST /api/deliveries/{deliveryId}/collection-link`). The old link stops working.
+    /// Secret key only; 1 a minute and 5 a day per pickup. The codes it can answer are in
+    /// [`crate::COLLECTION_LINK_ERROR_STATUS`].
+    pub async fn resend_collection_link(
+        &self,
+        delivery_id: &str,
+    ) -> Result<ResendCollectionLinkResponse, WaysdropError> {
+        let path = format!("/api/deliveries/{}/collection-link", seg(delivery_id));
+        decode_value(self.request("POST", &path, None, None, &[]).await?)
     }
 
     pub async fn create_or_update_package(

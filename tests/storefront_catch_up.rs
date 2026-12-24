@@ -12,8 +12,8 @@ use waysdrop::{
     ListStorefrontOrdersParams, ShopperToken, StorefrontBagItem, StorefrontBranchStock,
     StorefrontContact, StorefrontCreateOrderRequest, StorefrontDelivery, StorefrontHours,
     StorefrontPickup, StorefrontShipmentOpening, StorefrontVerifyRequest, WaysdropClient,
-    WaysdropClientOptions, WaysdropError, COMMON_ERROR_STATUS, DELIVERY_REQUEST_ERROR_STATUS,
-    MULTI_STOP_ERROR_STATUS, STOREFRONT_ERROR_STATUS,
+    WaysdropClientOptions, WaysdropError, COLLECTION_LINK_ERROR_STATUS, COMMON_ERROR_STATUS,
+    DELIVERY_REQUEST_ERROR_STATUS, MULTI_STOP_ERROR_STATUS, STOREFRONT_ERROR_STATUS,
 };
 
 const API_KEY: &str =
@@ -488,4 +488,44 @@ async fn a_created_delivery_says_what_you_paid_and_an_older_match_says_nothing()
     assert!(["engine", "payment", "quote"]
         .iter()
         .all(|key| back.get(key).is_none()));
+}
+
+#[tokio::test]
+async fn resend_collection_link_posts_no_body_and_reads_where_it_went() {
+    let server = in_turn(vec![ok(json!({
+        "sentTo": ["SMS", "A_NEW_CHANNEL"], "expiresAt": "2026-12-24T12:00:00.000Z"
+    }))])
+    .await;
+    let sent = client(&server)
+        .resend_collection_link("d 1/x")
+        .await
+        .unwrap();
+    assert_eq!(sent.sent_to, ["SMS", "A_NEW_CHANNEL"]);
+    assert_eq!(sent.expires_at, "2026-12-24T12:00:00.000Z");
+    let seen = server.requests();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path, "/api/deliveries/d%201%2Fx/collection-link");
+    // No body, and no display currency in the query.
+    assert!(seen[0].body.is_empty() && seen[0].query.is_empty());
+}
+
+#[tokio::test]
+async fn resend_collection_link_says_how_long_to_wait() {
+    let server = in_turn(vec![api_error(
+        429,
+        "COLLECTION_LINK_LIMIT",
+        json!({"retryAfterSec": 42}),
+    )])
+    .await;
+    let error = client(&server)
+        .resend_collection_link("d1")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code(), status_of(&error)),
+        (Some("COLLECTION_LINK_LIMIT"), 429)
+    );
+    assert_eq!(error.retry_after_seconds(), Some(42));
+    assert!(COLLECTION_LINK_ERROR_STATUS.contains(&("COLLECTION_LINK_LIMIT", 429)));
 }

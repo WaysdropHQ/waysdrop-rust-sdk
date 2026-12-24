@@ -26,7 +26,8 @@ pub use webhooks_v2::{
 pub use client::{WaysdropClient, WaysdropClientOptions};
 pub use error::{
     infer_base_url, infer_key_type, validate_api_key, ApiFieldError, ApiKeyType,
-    RecipientPhoneRequired, WaysdropError, COMMON_ERROR_STATUS, DELIVERY_REQUEST_ERROR_STATUS,
+    RecipientPhoneRequired, WaysdropError, COLLECTION_LINK_ERROR_STATUS, COMMON_ERROR_STATUS,
+    DELIVERY_REQUEST_ERROR_STATUS,
     DROP_CODE_UNREACHABLE, MULTI_STOP_ERROR_STATUS, STOREFRONT_ERROR_STATUS,
 };
 pub use oauth::{

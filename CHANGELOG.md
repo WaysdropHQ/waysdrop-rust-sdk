@@ -2,6 +2,8 @@
 
 ## 2.5.0 (API 3.1.0) - unreleased
 
+- **Some structs got new fields.** If your code only reads them, nothing changes. If it builds one by hand (in a test or a mock), add the new fields; if it takes one apart field by field, add `..`. They are `StorefrontHours` (inside `StorefrontStore` and `StorefrontBranch`), `StorefrontProduct`, `StorefrontBranchStock`, `StorefrontShipmentOpening`, `StorefrontBagLine`, `StorefrontLineIssue`, `StorefrontShopperSession`, `StorefrontShopper`, `StorefrontOrderSummary`, `StorefrontOrderItem`, `StorefrontOrderPlaced` and `CreateDeliveryResponse`.
+- **Send the pickup link again.** `resend_collection_link(delivery_id)` sends the pickup contact a new link to confirm the courier's code. Its codes are in `COLLECTION_LINK_ERROR_STATUS`.
 - **Courier API**, for courier companies: the new module `waysdrop::courier` (`CourierClient`, a key starting `wsc_`). All 29 operations of the contract as methods, typed bodies and answers, `CourierError` with the API's code and next step, safe retries with an `Idempotency-Key`, lists page by page, photo uploads, and `construct_courier_event` for its webhooks. See the README, "Courier API", and `examples/courier_practice_job.rs`. It needs the `async` feature (on by default); no new dependency (tokio's `time` feature is now on).
 - **Redirects are no longer followed** by `WaysdropClient` and `OAuthClient`: a followed redirect could carry your API key, shopper token or client secret to another address. A 3xx is now an error that names the status.
 - **An answer that is not from the API** (a proxy's page, a cut-off body) is now the SDK's own error with the HTTP status (`WaysdropError::Api`, `OAuthError::Request`) and never repeats the body. Before, `WaysdropClient` could report a parser error without the status, or count a successful status with a page as success.
@@ -22,7 +24,6 @@
 - **Sign-in times.** `session_ends_at` on `verify` and `me`, and `expires_at` on `me`.
 - **Holidays.** `closed_until` on stores and branches, `closed_until` and `closed_until_label` on a quote's `opening`.
 - **`create_delivery_request` answers are typed further:** `engine`, `payment` (`DeliveryRequestPayment`) and `quote`.
-- **Breaking for code that builds these structs by hand** or destructures them without `..` (tests and mocks, mostly): `StorefrontHours`, `StorefrontBranchStock`, `StorefrontShipmentOpening`, `StorefrontShopperSession`, `StorefrontShopper`, `StorefrontOrderSummary`, `StorefrontOrderPlaced` and `CreateDeliveryResponse` have new fields. Reading them is unchanged, and an answer without the new fields still decodes.
 - `lon()` on a branch's `location`, `kind()` on a quote's offers and progress, and the refund states `DECLINED` and `NEEDS_SUPPORT`.
 - **Deprecated:** `WalletDebitFx::source`. It is still sent; don't use it.
 - Docs: `STORE_NOT_TRADING` does not stop `me`, `sign_out`, order reads, returns or reading price offers.

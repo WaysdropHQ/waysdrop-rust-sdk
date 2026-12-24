@@ -155,8 +155,11 @@ let pricing = client.get_pricing(
 | `cancel_delivery_request(delivery_id)`             | `POST /api/request/:id/cancel` | `CancelDeliveryResponse` |
 | `list_deliveries(params: HashMap<String, String>)` | `GET /api/deliveries`          | `ListDeliveriesResponse` |
 | `get_delivery(delivery_id, currency)`              | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
+| `resend_collection_link(delivery_id)`              | `POST /api/deliveries/:id/collection-link` | `ResendCollectionLinkResponse` |
 
 To make a retry of a create safe, use `create_delivery_request_with_key` with one key per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
+
+`resend_collection_link` sends the pickup contact a new link to confirm the courier's code (1 a minute, 5 a day per pickup). Its codes are in `COLLECTION_LINK_ERROR_STATUS`.
 
 A new delivery's answer has `engine` (`V2`), `payment` (your part: `status`, `method`, `due`, `debits`) and `quote.total` (the whole fee). All three are `None` when `externalReference` matched an older delivery.
 

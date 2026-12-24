@@ -76,6 +76,17 @@ pub const COMMON_ERROR_STATUS: &[(&str, u16)] = &[
 pub const DELIVERY_REQUEST_ERROR_STATUS: &[(&str, u16)] =
     &[("PAYMENT_METHOD_NOT_SUPPORTED", 422), ("DELIVERY_TYPE_NOT_SUPPORTED", 422)];
 
+/// `details.code` values [`crate::WaysdropClient::resend_collection_link`] returns.
+pub const COLLECTION_LINK_ERROR_STATUS: &[(&str, u16)] = &[
+    ("DELIVERY_NOT_FOUND", 404),
+    // No courier has taken the delivery yet: the link is sent by itself once one does.
+    ("COLLECTION_NOT_READY", 409),
+    // `details.reason`: `FINISHED`, `NO_LINK_USED` or `NO_CONTACT`.
+    ("COLLECTION_LINK_NOT_NEEDED", 409),
+    // 1 a minute and 5 a day per pickup.
+    ("COLLECTION_LINK_LIMIT", 429),
+];
+
 /// `details.reason` of `RECIPIENT_PHONE_REQUIRED`.
 pub const DROP_CODE_UNREACHABLE: &str = "DROP_CODE_UNREACHABLE";
 
@@ -305,11 +316,14 @@ impl WaysdropError {
         self.detail("correlationId")?.as_str()
     }
 
-    /// How long to wait before you send the call again, from `Retry-After`. `None` when
-    /// Waysdrop didn't say. The client puts it in `details.retryAfterSeconds`. Nothing is
-    /// sent again for you.
+    /// How long to wait before you send the call again, from `Retry-After` (the client puts it
+    /// in `details.retryAfterSeconds`), else from `details.retryAfterSec`, which is what
+    /// `COLLECTION_LINK_LIMIT` sends. `None` when Waysdrop didn't say. Nothing is sent again
+    /// for you.
     pub fn retry_after_seconds(&self) -> Option<u64> {
-        self.detail("retryAfterSeconds")?.as_u64()
+        self.detail("retryAfterSeconds")
+            .or_else(|| self.detail("retryAfterSec"))?
+            .as_u64()
     }
 
     fn detail(&self, name: &str) -> Option<&serde_json::Value> {
