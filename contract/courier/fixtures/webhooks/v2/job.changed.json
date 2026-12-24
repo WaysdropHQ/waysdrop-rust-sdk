@@ -7,7 +7,7 @@
   "account": {
     "id": "0193b2f4-0000-7000-8000-0000000acc02"
   },
-  "sequence": 5,
+  "sequence": 7,
   "data": {
     "object": {
       "object": "job",
@@ -15,7 +15,7 @@
       "status": "IN_TRANSIT",
       "riderId": "0193b2f4-0000-7000-8000-00000000a101",
       "changes": [
-        "STOPS"
+        "STATUS"
       ],
       "expiresAt": null,
       "stops": [

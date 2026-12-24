@@ -468,7 +468,7 @@ fn error_codes_statuses_and_event_types_are_those_of_the_contract() {
         .iter()
         .map(|(k, _)| k.as_str())
         .collect();
-    assert_eq!(COURIER_EVENT_TYPES.len(), 9);
+    assert_eq!(COURIER_EVENT_TYPES.len(), 10);
     assert_eq!(COURIER_EVENT_TYPES.to_vec(), events);
 }
 

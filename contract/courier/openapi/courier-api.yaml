@@ -40,7 +40,11 @@ info:
 
         **See things go wrong, on purpose:** `wrongCode` gives `CODE_INVALID`, and five times `CODE_LOCKED` (for 60 seconds); `standTooFar` gives `TOO_FAR_FROM_STOP`; `another_courier_accepts`, then `acceptJob`, gives `ALREADY_ASSIGNED`; `customer_cancels` sends `job.request_closed` on a request and `job.cancelled` on your job. Practice shortens two waits to seconds: the 5 minutes before a drop-off can fail, and the last wait.
 
-        **What practice can't show:** `RIDER_IS_OWNER`, `TOO_MANY_UNPAID`, an invitation that waits, is declined or ends (a rider you invite is on the team at once), `job.unassigned` and jobs through a sorting centre. Vehicle type ids are not the live ones: never hard-code them. An event that nobody asked for, such as a request running out, may come a little late.
+        **What practice can't show:** `RIDER_IS_OWNER`, `TOO_MANY_UNPAID`, an invitation that is declined or runs out after 7 days, `job.unassigned` and jobs through a sorting centre. Vehicle type ids are not the live ones: never hard-code them. An event that nobody asked for, such as a request running out, may come a little late.
+
+        **Riders in practice:** a rider you invite is `PENDING` with `id` null, and accepts by themselves about 5 seconds later (`rider.updated`). Inviting the same person again replaces the first invitation. The two invented riders always have a position. A rider you invite needs a vehicle and a position (`sendRiderLocations`) before they are asked for new jobs.
+
+        Test events and what your test keys did are kept for 7 days.
 
         **Go live:** the owner asks for live access on the website, Waysdrop checks the company once, the owner makes a live key and adds a live webhook address. You change only the key.
 
@@ -112,7 +116,7 @@ info:
         | `COMPANY_NOT_ACTIVE` | 403 | The company is paused, suspended, closed or, for a live key, no longer verified. | The owner must contact Waysdrop support. |
         | `VALIDATION_FAILED` | 400 | The request has a missing, wrong or unknown field. | Fix each field listed in `details.errors`. |
         | `RATE_LIMITED` | 429 | Too many calls. `details.limit` names the limit. | Wait `Retry-After` seconds, then double the wait each time it happens again. |
-        | `SERVICE_BUSY` | 503 | We cannot check limits right now, so we do not take changes. Reads still work. | Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done. |
+        | `SERVICE_BUSY` | 503 | We cannot take this change right now. Reads still work. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
         | `INTERNAL_ERROR` | 500 | Something broke on our side. | Try again with the same `Idempotency-Key`, more slowly each time. If it stays, send us the `correlationId`. |
 
         Some errors come before we read your fields. A JSON body over 5 MB is 413 `UPLOAD_TOO_LARGE`: send less at a time. JSON nested more than 32 levels deep is `VALIDATION_FAILED`. An encoding or charset we don't take is `VALIDATION_FAILED` with status 415: send plain JSON in UTF-8, with `Content-Type: application/json`.
@@ -142,12 +146,16 @@ info:
         | `getJob` with customer details | 2,000 a day |
         | One internet address, each call | 600 a minute, counted before the key is read |
         | Refused keys from one internet address | 30 in 10 minutes |
+        | Practice jobs | 50 a day |
+        | Changes with a test key, positions included | 10,000 a day (`practice_changes_per_day`) |
+        | Images with a test key | 200 a day (`practice_images_per_day`) |
+        | Practice riders, practice vehicles | 20 of each at a time, the two invented ones included (`practice_riders`, `practice_vehicles`). Remove one, or wait: each is deleted after 7 days |
 
         - Every call with a good key counts, also a failed one and a repeat. Test and live are counted apart.
         - `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (seconds) are about the limit closest to running out.
         - A 429 names the limit in `details.limit`. Wait `Retry-After` seconds, double the wait on each further 429, and add a random part of a second.
-        - The last two rows count by address, whatever key is sent. They answer 429 `RATE_LIMITED` with `details.limit` `requests_per_ip` or `refused_keys_per_address`, `details.max` and `details.retryAfterSeconds`. A refused key is one that is unknown, switched off or expired; after 30 of them the next one gets this 429 instead of its 401. Good keys from that address still work.
-        - If we can't check limits for a moment, changes answer 503 `SERVICE_BUSY` with `Retry-After`. Reads still work.
+        - The two rows about an internet address count by address, whatever key is sent. They answer 429 `RATE_LIMITED` with `details.limit` `requests_per_ip` or `refused_keys_per_address`, `details.max` and `details.retryAfterSeconds`. A refused key is one that is unknown, switched off or expired; after 30 of them the next one gets this 429 instead of its 401. Good keys from that address still work.
+        - If we can't check limits for a moment, changes answer 503 `SERVICE_BUSY` with `Retry-After`. Reads still work. Too many practice changes of your company at once answer the same.
         - These are the starting numbers. `getCourierAccount` has yours.
 
         ## Lists, money and time
@@ -163,11 +171,12 @@ info:
         | `job.request_closed` | None of your riders can take it any more. When the time simply ran out, this comes when Waysdrop next asks for couriers, not at that minute: go by `expiresAt` |
         | `job.assigned` | A rider of yours has the job, or it moved to another rider of yours |
         | `job.unassigned` | The job left your company. Treat every `reason` the same: tell the rider to stop |
-        | `job.changed` | Its state, stops or pay changed, or a request got more time or opened again. Also when a package is collected, and when staff decide about the pay of a failed pickup. One collection sends several, for the status and for the stops, in no promised order. With `PAYMENT_MISSED` and `expiresAt` null, none of your riders can take the job now: don't wait for another event |
+        | `job.changed` | Its state, stops or pay changed, or a request got more time or opened again. Also when a package is collected, and when staff decide about the pay of a failed pickup. A collection sends several: first with `STOPS`, then with `STATUS` (`PACKAGE_COLLECTED`, then `IN_TRANSIT`). With `PAYMENT_MISSED` and `expiresAt` null, none of your riders can take the job now: `job.request_closed` follows when the request ends |
         | `job.cancelled` | It was cancelled |
         | `job.completed` | It is over: delivered, partly delivered or returned |
         | `rider.updated` | A rider answered an invitation, left, or changed |
         | `vehicle.updated` | A vehicle changed, or Waysdrop staff blocked it or allowed it again |
+        | `ping` | A test: the owner sent it from the courier website. Just answer 2xx |
 
         The owner adds your web address on the courier website and gets a secret for checking signatures. No key can read or change webhook addresses. Answer with any 2xx within 10 seconds, then do your work. The bodies are under `webhooks` in this file.
 
@@ -878,7 +887,7 @@ paths:
                 scope: Per key.
             summary: Accept a request
             description: |
-                Takes the job for one rider from the request's `offers`. The first stop is then on the way; you don't need to call anything for that.
+                Takes the job for one rider from the request's `offers`. The first stop is then on the way; you don't need to call anything for that. It also ends that rider's other requests: when none of your other riders can take one, you get `job.request_closed` for it.
 
                 Next: call `getJob` for the address and contacts, and tell the rider. If `status` is `PENDING_PAYMENT`, the customer still has to pay (usually within 20 minutes): don't send the rider yet, and wait for `job.assigned`. If nobody pays in time, the request opens again; the second time, the job is cancelled. The rider who accepted can't accept this job again, not even at a higher price. Another rider of yours can, while `getJob` lists them in `offers`. If it answers `JOB_NOT_FOUND`, none of your riders can.
 
@@ -1154,7 +1163,7 @@ paths:
             description: |
                 Only when you change your mind: `acceptJob` already chose the first rider. It works while the job is `PACKAGE_ASSIGNED`. After collection the riders hand it over in the app.
 
-                The new rider must be free and able to take the job. The old rider's pickup code stops working at once, so ask for a new one with `getPickupCode`. The customer is told who comes. Your pay stays the same.
+                The new rider must be free and able to take the job, with a position from the last 24 hours (`sendRiderLocations`), else `RIDER_NOT_ELIGIBLE` with `NO_LOCATION` or `LOCATION_STALE`. The old rider's pickup code stops working at once, so ask for a new one with `getPickupCode`. The customer is told who comes. Your pay stays the same.
 
                 `JOB_RIDER_CHANGED` names the rider who has the job now in `details.riderId`. When the job changed during your call, `riderId` can be missing: read the job again.
 
@@ -2047,7 +2056,7 @@ paths:
                 |---|---|---|---|
                 | `CODE_INVALID` | 422 | The code is missing or wrong. | Ask the receiver again. `details.attemptsLeft` tries are left (null when no code was sent). |
                 | `CODE_LOCKED` | 423 | Too many wrong codes for this stop. | Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code. |
-                | `CODE_UNAVAILABLE` | 503 | The receiver had no working code, so a new one was just sent. | Ask the receiver for the new code and send it. |
+                | `CODE_UNAVAILABLE` | 409 | The receiver had no working code, so a new one was just sent. | Ask the receiver for the new code and send it. Don't send the same code again. |
                 | `COLLECTION_CONFIRM_REQUIRED` | 409 | This pickup is finished by the sender confirming the rider's code, not by this call. | Show the code from `getPickupCode`, or send `photoFallback` if nobody can confirm. |
                 | `ON_SORTING_ROUTE` | 409 | The job goes through a sorting centre. | Run it in the Waysdrop app. |
                 | `POD_UNPAID` | 409 | The receiver has not paid yet. | Ask them to pay with their own link. Try again when `collect.status` is `PAID`. |
@@ -2175,7 +2184,7 @@ paths:
                                 STOP_NOT_FOUND:
                                     $ref: "#/components/examples/STOP_NOT_FOUND"
                 "409":
-                    description: "`COLLECTION_CONFIRM_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_REQUEST_IN_PROGRESS`, `IDEMPOTENCY_RESPONSE_UNAVAILABLE`, `ON_SORTING_ROUTE`, `POD_UNPAID`, `STOP_OUT_OF_ORDER`, `STOP_TRANSITION_CONFLICT`, `TRANSFER_IN_PROGRESS`"
+                    description: "`CODE_UNAVAILABLE`, `COLLECTION_CONFIRM_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_REQUEST_IN_PROGRESS`, `IDEMPOTENCY_RESPONSE_UNAVAILABLE`, `ON_SORTING_ROUTE`, `POD_UNPAID`, `STOP_OUT_OF_ORDER`, `STOP_TRANSITION_CONFLICT`, `TRANSFER_IN_PROGRESS`"
                     headers:
                         X-Correlation-Id:
                             $ref: "#/components/headers/XCorrelationId"
@@ -2188,6 +2197,8 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/ApiErrorResponse"
                             examples:
+                                CODE_UNAVAILABLE:
+                                    $ref: "#/components/examples/CODE_UNAVAILABLE"
                                 COLLECTION_CONFIRM_REQUIRED:
                                     $ref: "#/components/examples/COLLECTION_CONFIRM_REQUIRED"
                                 IDEMPOTENCY_KEY_REUSED:
@@ -2243,7 +2254,7 @@ paths:
                 "500":
                     $ref: "#/components/responses/ServerError"
                 "503":
-                    description: "`CODE_UNAVAILABLE`, `SERVICE_BUSY`"
+                    description: "`SERVICE_BUSY`"
                     headers:
                         X-Correlation-Id:
                             $ref: "#/components/headers/XCorrelationId"
@@ -2256,8 +2267,6 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/ApiErrorResponse"
                             examples:
-                                CODE_UNAVAILABLE:
-                                    $ref: "#/components/examples/CODE_UNAVAILABLE"
                                 SERVICE_BUSY:
                                     $ref: "#/components/examples/SERVICE_BUSY"
     /api/courier/stops/{stopId}/fail:
@@ -3519,7 +3528,21 @@ paths:
                 "500":
                     $ref: "#/components/responses/ServerError"
                 "503":
-                    $ref: "#/components/responses/ServiceBusy"
+                    description: "`SERVICE_BUSY`. This call takes no `Idempotency-Key`: wait `Retry-After` seconds, then send the positions again."
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "#/components/headers/XCorrelationId"
+                        Waysdrop-Mode:
+                            $ref: "#/components/headers/WaysdropMode"
+                        Retry-After:
+                            $ref: "#/components/headers/RetryAfter"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ApiErrorResponse"
+                            examples:
+                                SERVICE_BUSY:
+                                    $ref: "#/components/examples/SERVICE_BUSY_LOCATIONS"
     /api/courier/vehicles:
         get:
             tags: [Vehicles]
@@ -4451,7 +4474,7 @@ webhooks:
             operationId: onJobChanged
             tags: [Webhooks]
             summary: "The state, stops or pay of your job changed, or a request got more time or opened again."
-            description: "Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). One collection sends several events, with STATUS and with STOPS, in no promised order: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now."
+            description: "Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends."
             security: []
             requestBody:
                 required: true
@@ -4541,6 +4564,26 @@ webhooks:
             responses:
                 "200":
                     description: You got it. Any 2xx will do.
+    ping:
+        post:
+            operationId: onPing
+            tags: [Webhooks]
+            summary: A test event.
+            description: "Sent when: the owner sends a test event to an address on the courier website. `livemode` follows the address: true for a live one, false for a test one. No job changed. Answer with any 2xx."
+            security: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "../schemas/webhooks/v2/ping.v1.json"
+                        examples:
+                            event:
+                                externalValue: "../fixtures/webhooks/v2/ping.json"
+            responses:
+                "200":
+                    description: You got it. Any 2xx will do.
+
 components:
     securitySchemes:
         CourierKeyAuth:
@@ -4669,7 +4712,7 @@ components:
                 type: string
                 example: test
         XCorrelationId:
-            description: "The request id. Send it to support. You may send your own in the same header; you get it back."
+            description: "The request id, on every answer, and `correlationId` in errors. Send it to support. You may send your own in `X-Correlation-Id` or else `X-Request-Id`: 8 to 64 letters, digits, `_` or `-` (spaces around it are cut). Anything else is replaced by a new id."
             schema:
                 type: string
                 example: "0f9a6c1e-7b8d-4c2a-9e51-3d2f1a7b6c90"
@@ -5032,7 +5075,7 @@ components:
         CODE_UNAVAILABLE:
             summary: "The receiver had no working code, so a new one was just sent."
             value:
-                statusCode: 503
+                statusCode: 409
                 correlationId: "0f9a6c1e-7b8d-4c2a-9e51-3d2f1a7b6c90"
                 method: POST
                 timestamp: "2026-12-24T10:20:00.000Z"
@@ -5040,7 +5083,7 @@ components:
                 message: A new code was sent to the receiver. Ask them for it.
                 details:
                     code: CODE_UNAVAILABLE
-                    nextStep: Ask the receiver for the new code and send it.
+                    nextStep: "Ask the receiver for the new code and send it. Don't send the same code again."
         COLLECTION_CONFIRM_REQUIRED:
             summary: "This pickup is finished by the sender confirming the rider's code, not by this call."
             value:
@@ -5389,7 +5432,7 @@ components:
                     code: SECRET_KEY_IN_BROWSER
                     nextStep: "Call from your server, and replace this key."
         SERVICE_BUSY:
-            summary: "We cannot check limits right now, so we do not take changes. Reads still work."
+            summary: "We cannot take this change right now. Reads still work."
             value:
                 statusCode: 503
                 correlationId: "0f9a6c1e-7b8d-4c2a-9e51-3d2f1a7b6c90"
@@ -5401,8 +5444,21 @@ components:
                     code: SERVICE_BUSY
                     nextStep: "Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done."
                     retryAfterSeconds: 10
+        SERVICE_BUSY_LOCATIONS:
+            summary: "We cannot take this change right now. Reads still work."
+            value:
+                statusCode: 503
+                correlationId: "0f9a6c1e-7b8d-4c2a-9e51-3d2f1a7b6c90"
+                method: POST
+                timestamp: "2026-12-24T10:20:00.000Z"
+                path: "/api/courier/…"
+                message: We cannot take changes right now. Reading still works.
+                details:
+                    code: SERVICE_BUSY
+                    nextStep: "Wait `Retry-After` seconds, then send the positions again. Nothing was done."
+                    retryAfterSeconds: 10
         STOPS_INVALID_INPUT:
-            summary: "A value cannot be used, for example a missing location."
+            summary: "A value cannot be used here."
             value:
                 statusCode: 400
                 correlationId: "0f9a6c1e-7b8d-4c2a-9e51-3d2f1a7b6c90"
@@ -5950,7 +6006,7 @@ components:
                 | `API_KEY_WRONG_TYPE` | 401 | This is a merchant key (`wsp_`). | Make a courier key on the courier website. |
                 | `CODE_INVALID` | 422 | The code is missing or wrong. | Ask the receiver again. `details.attemptsLeft` tries are left (null when no code was sent). |
                 | `CODE_LOCKED` | 423 | Too many wrong codes for this stop. | Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code. |
-                | `CODE_UNAVAILABLE` | 503 | The receiver had no working code, so a new one was just sent. | Ask the receiver for the new code and send it. |
+                | `CODE_UNAVAILABLE` | 409 | The receiver had no working code, so a new one was just sent. | Ask the receiver for the new code and send it. Don't send the same code again. |
                 | `COLLECTION_CONFIRM_REQUIRED` | 409 | This pickup is finished by the sender confirming the rider's code, not by this call. | Show the code from `getPickupCode`, or send `photoFallback` if nobody can confirm. |
                 | `COMPANY_NOT_ACTIVE` | 403 | The company is paused, suspended, closed or, for a live key, no longer verified. | The owner must contact Waysdrop support. |
                 | `IDEMPOTENCY_KEY_INVALID` | 400 | The `Idempotency-Key` has a wrong format. | Use 1 to 255 letters, digits, `_`, `.`, `:` or `-`. A UUID is best. |
@@ -5979,7 +6035,7 @@ components:
                 | `RIDER_NOT_ELIGIBLE` | 422 | This rider cannot take the job or vehicle. | See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider. |
                 | `RIDER_NOT_FOUND` | 404 | No rider of yours has this id. | Use an `id` from `listRiders`. An invited rider has none until they accept. |
                 | `SECRET_KEY_IN_BROWSER` | 403 | The call came from a web page, where anyone can copy the key. | Call from your server, and replace this key. |
-                | `SERVICE_BUSY` | 503 | We cannot check limits right now, so we do not take changes. Reads still work. | Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done. |
+                | `SERVICE_BUSY` | 503 | We cannot take this change right now. Reads still work. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
                 | `STOPS_INVALID_INPUT` | 400 | A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup. | Fix the field in `details.field`. |
                 | `STOP_NOT_FOUND` | 404 | No such stop, or this rider does not have its job. | Read the job: check `riderId` and the stop ids. |
                 | `STOP_OUT_OF_ORDER` | 409 | Another stop comes first. | Work on the job's `nextStopId`. |
@@ -6884,7 +6940,7 @@ components:
                 - `sender_confirms_pickup`: the sender confirms the rider's code, once the rider has arrived
                 - `receiver_pays`: the receiver pays, in a `pay_on_delivery` job, once the goods are collected. No webhook: `collect.status` on the job turns `PAID`
                 - `customer_pays`: the customer pays, in a `price_offer` job you accepted. The job is then yours, unless that rider has another running job by now
-                - `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`)
+                - `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`). When none of your other riders can take it, `job.request_closed` comes when the request ends: wait, or play `request_expires` or `another_courier_accepts`
                 - `customer_changes_address`: a drop-off the rider has not arrived at yet moves, on a job you have
                 - `customer_cancels`: the customer cancels. On a request you get `job.request_closed`; on your job `job.cancelled`, and only until the goods are collected
                 - `another_courier_accepts`: someone else takes the request. Not while the customer is paying

@@ -1199,8 +1199,8 @@ impl Generator<'_> {
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum CourierEventObject {{
-{variants}    /// An event this version does not know, such as the website's test `ping`: its object
-    /// as sent. Answer 2xx and do nothing with it.
+{variants}    /// An event this version does not know, such as one of a newer API: its object as sent.
+    /// Answer 2xx and do nothing with it.
     Unknown(serde_json::Map<String, serde_json::Value>),
 }}
 
@@ -1222,7 +1222,7 @@ impl CourierEventObject {{
     }}
 }}
 
-/// The nine event types Waysdrop sends a courier company.
+/// The ten event types Waysdrop sends a courier company, `ping` included.
 pub const COURIER_EVENT_TYPES: [&str; {count}] = [
 {names}];
 "#,

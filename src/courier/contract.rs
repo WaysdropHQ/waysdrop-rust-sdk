@@ -67,9 +67,9 @@ open_enum! {
         ///
         /// Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code.
         CodeLocked = "CODE_LOCKED",
-        /// 503. The receiver had no working code, so a new one was just sent.
+        /// 409. The receiver had no working code, so a new one was just sent.
         ///
-        /// Ask the receiver for the new code and send it.
+        /// Ask the receiver for the new code and send it. Don't send the same code again.
         CodeUnavailable = "CODE_UNAVAILABLE",
         /// 409. This pickup is finished by the sender confirming the rider's code, not by this call.
         ///
@@ -183,9 +183,9 @@ open_enum! {
         ///
         /// Call from your server, and replace this key.
         SecretKeyInBrowser = "SECRET_KEY_IN_BROWSER",
-        /// 503. We cannot check limits right now, so we do not take changes. Reads still work.
+        /// 503. We cannot take this change right now. Reads still work.
         ///
-        /// Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done.
+        /// Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.
         ServiceBusy = "SERVICE_BUSY",
         /// 400. A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.
         ///
@@ -276,7 +276,7 @@ pub const COURIER_ERRORS: &[CourierErrorInfo] = &[
     CourierErrorInfo { code: CourierErrorCode::ApiKeyWrongType, status: 401, meaning: "This is a merchant key (`wsp_`).", what_to_do: "Make a courier key on the courier website." },
     CourierErrorInfo { code: CourierErrorCode::CodeInvalid, status: 422, meaning: "The code is missing or wrong.", what_to_do: "Ask the receiver again. `details.attemptsLeft` tries are left (null when no code was sent)." },
     CourierErrorInfo { code: CourierErrorCode::CodeLocked, status: 423, meaning: "Too many wrong codes for this stop.", what_to_do: "Wait `details.retryAfterSeconds` seconds, then ask the receiver for their newest code." },
-    CourierErrorInfo { code: CourierErrorCode::CodeUnavailable, status: 503, meaning: "The receiver had no working code, so a new one was just sent.", what_to_do: "Ask the receiver for the new code and send it." },
+    CourierErrorInfo { code: CourierErrorCode::CodeUnavailable, status: 409, meaning: "The receiver had no working code, so a new one was just sent.", what_to_do: "Ask the receiver for the new code and send it. Don't send the same code again." },
     CourierErrorInfo { code: CourierErrorCode::CollectionConfirmRequired, status: 409, meaning: "This pickup is finished by the sender confirming the rider's code, not by this call.", what_to_do: "Show the code from `getPickupCode`, or send `photoFallback` if nobody can confirm." },
     CourierErrorInfo { code: CourierErrorCode::CompanyNotActive, status: 403, meaning: "The company is paused, suspended, closed or, for a live key, no longer verified.", what_to_do: "The owner must contact Waysdrop support." },
     CourierErrorInfo { code: CourierErrorCode::IdempotencyKeyInvalid, status: 400, meaning: "The `Idempotency-Key` has a wrong format.", what_to_do: "Use 1 to 255 letters, digits, `_`, `.`, `:` or `-`. A UUID is best." },
@@ -305,7 +305,7 @@ pub const COURIER_ERRORS: &[CourierErrorInfo] = &[
     CourierErrorInfo { code: CourierErrorCode::RiderNotEligible, status: 422, meaning: "This rider cannot take the job or vehicle.", what_to_do: "See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider." },
     CourierErrorInfo { code: CourierErrorCode::RiderNotFound, status: 404, meaning: "No rider of yours has this id.", what_to_do: "Use an `id` from `listRiders`. An invited rider has none until they accept." },
     CourierErrorInfo { code: CourierErrorCode::SecretKeyInBrowser, status: 403, meaning: "The call came from a web page, where anyone can copy the key.", what_to_do: "Call from your server, and replace this key." },
-    CourierErrorInfo { code: CourierErrorCode::ServiceBusy, status: 503, meaning: "We cannot check limits right now, so we do not take changes. Reads still work.", what_to_do: "Wait `Retry-After` seconds, then send the same request with the same `Idempotency-Key`. Nothing was done." },
+    CourierErrorInfo { code: CourierErrorCode::ServiceBusy, status: 503, meaning: "We cannot take this change right now. Reads still work.", what_to_do: "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done." },
     CourierErrorInfo { code: CourierErrorCode::StopsInvalidInput, status: 400, meaning: "A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.", what_to_do: "Fix the field in `details.field`." },
     CourierErrorInfo { code: CourierErrorCode::StopNotFound, status: 404, meaning: "No such stop, or this rider does not have its job.", what_to_do: "Read the job: check `riderId` and the stop ids." },
     CourierErrorInfo { code: CourierErrorCode::StopOutOfOrder, status: 409, meaning: "Another stop comes first.", what_to_do: "Work on the job's `nextStopId`." },
@@ -1762,7 +1762,7 @@ closed_enum! {
     /// - `sender_confirms_pickup`: the sender confirms the rider's code, once the rider has arrived
     /// - `receiver_pays`: the receiver pays, in a `pay_on_delivery` job, once the goods are collected. No webhook: `collect.status` on the job turns `PAID`
     /// - `customer_pays`: the customer pays, in a `price_offer` job you accepted. The job is then yours, unless that rider has another running job by now
-    /// - `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`)
+    /// - `customer_misses_payment`: the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`). When none of your other riders can take it, `job.request_closed` comes when the request ends: wait, or play `request_expires` or `another_courier_accepts`
     /// - `customer_changes_address`: a drop-off the rider has not arrived at yet moves, on a job you have
     /// - `customer_cancels`: the customer cancels. On a request you get `job.request_closed`; on your job `job.cancelled`, and only until the goods are collected
     /// - `another_courier_accepts`: someone else takes the request. Not while the customer is paying
@@ -1774,7 +1774,7 @@ closed_enum! {
         ReceiverPays = "receiver_pays",
         /// the customer pays, in a `price_offer` job you accepted. The job is then yours, unless that rider has another running job by now
         CustomerPays = "customer_pays",
-        /// the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`)
+        /// the customer does not pay in time. The request opens again (`job.changed` with `PAYMENT_MISSED`), but the rider who accepted can't accept it again, as in a real job. The second time the job is cancelled (`job.request_closed`). When none of your other riders can take it, `job.request_closed` comes when the request ends: wait, or play `request_expires` or `another_courier_accepts`
         CustomerMissesPayment = "customer_misses_payment",
         /// a drop-off the rider has not arrived at yet moves, on a job you have
         CustomerChangesAddress = "customer_changes_address",
@@ -2633,7 +2633,7 @@ pub struct EventStop {
 
 /// `data.object` of `job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 ///
-/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). One collection sends several events, with STATUS and with STOPS, in no promised order: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now.
+/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct JobChangedObject {
@@ -2646,7 +2646,7 @@ pub struct JobChangedObject {
     /// The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders.
     #[serde(rename = "riderId")]
     pub rider_id: Option<String>,
-    /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. STATUS and STOPS of one collection can come as two events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
+    /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
     pub changes: Vec<JobChange>,
     /// Answer the request before this. Null for a job.
     #[serde(rename = "expiresAt")]
@@ -2753,6 +2753,20 @@ pub struct VehicleUpdatedObject {
     pub updated_at: String,
 }
 
+/// `data.object` of `ping`: A test event.
+///
+/// Sent when: the owner sends a test event to an address on the courier website. `livemode` follows the address: true for a live one, false for a test one. No job changed. Answer with any 2xx.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PingObject {
+    /// `object`.
+    pub object: String,
+    /// `id`.
+    pub id: String,
+    /// `message`.
+    pub message: String,
+}
+
 /// `data.object` of a webhook. Which variant it is follows the event's `type`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -2776,8 +2790,10 @@ pub enum CourierEventObject {
     RiderUpdated(RiderUpdatedObject),
     /// `vehicle.updated`: A vehicle changed.
     VehicleUpdated(VehicleUpdatedObject),
-    /// An event this version does not know, such as the website's test `ping`: its object
-    /// as sent. Answer 2xx and do nothing with it.
+    /// `ping`: A test event.
+    Ping(PingObject),
+    /// An event this version does not know, such as one of a newer API: its object as sent.
+    /// Answer 2xx and do nothing with it.
     Unknown(serde_json::Map<String, serde_json::Value>),
 }
 
@@ -2793,6 +2809,7 @@ impl CourierEventObject {
             "job.completed" => Self::JobCompleted(serde_json::from_value(object)?),
             "rider.updated" => Self::RiderUpdated(serde_json::from_value(object)?),
             "vehicle.updated" => Self::VehicleUpdated(serde_json::from_value(object)?),
+            "ping" => Self::Ping(serde_json::from_value(object)?),
             _ => Self::Unknown(match object {
                 serde_json::Value::Object(map) => map,
                 _ => serde_json::Map::new(),
@@ -2812,13 +2829,14 @@ impl CourierEventObject {
             Self::JobCompleted(object) => &object.id,
             Self::RiderUpdated(object) => &object.id,
             Self::VehicleUpdated(object) => &object.id,
+            Self::Ping(object) => &object.id,
             Self::Unknown(object) => object.get("id").and_then(serde_json::Value::as_str).unwrap_or_default(),
         }
     }
 }
 
-/// The nine event types Waysdrop sends a courier company.
-pub const COURIER_EVENT_TYPES: [&str; 9] = [
+/// The ten event types Waysdrop sends a courier company, `ping` included.
+pub const COURIER_EVENT_TYPES: [&str; 10] = [
     "job.requested",
     "job.request_closed",
     "job.assigned",
@@ -2828,6 +2846,7 @@ pub const COURIER_EVENT_TYPES: [&str; 9] = [
     "job.completed",
     "rider.updated",
     "vehicle.updated",
+    "ping",
 ];
 
 /// The filters of [`CourierClient::list_job_requests`].
@@ -3137,7 +3156,7 @@ impl CourierClient {
 
     /// Accept a request.
     ///
-    /// Takes the job for one rider from the request's `offers`. The first stop is then on the way; you don't need to call anything for that.
+    /// Takes the job for one rider from the request's `offers`. The first stop is then on the way; you don't need to call anything for that. It also ends that rider's other requests: when none of your other riders can take one, you get `job.request_closed` for it.
     ///
     /// Next: call `get_job` for the address and contacts, and tell the rider. If `status` is `PENDING_PAYMENT`, the customer still has to pay (usually within 20 minutes): don't send the rider yet, and wait for `job.assigned`. If nobody pays in time, the request opens again; the second time, the job is cancelled. The rider who accepted can't accept this job again, not even at a higher price. Another rider of yours can, while `get_job` lists them in `offers`. If it answers `JOB_NOT_FOUND`, none of your riders can.
     ///
@@ -3165,7 +3184,7 @@ impl CourierClient {
     ///
     /// Only when you change your mind: `accept_job` already chose the first rider. It works while the job is `PACKAGE_ASSIGNED`. After collection the riders hand it over in the app.
     ///
-    /// The new rider must be free and able to take the job. The old rider's pickup code stops working at once, so ask for a new one with `get_pickup_code`. The customer is told who comes. Your pay stays the same.
+    /// The new rider must be free and able to take the job, with a position from the last 24 hours (`send_rider_locations`), else `RIDER_NOT_ELIGIBLE` with `NO_LOCATION` or `LOCATION_STALE`. The old rider's pickup code stops working at once, so ask for a new one with `get_pickup_code`. The customer is told who comes. Your pay stays the same.
     ///
     /// `JOB_RIDER_CHANGED` names the rider who has the job now in `details.riderId`. When the job changed during your call, `riderId` can be missing: read the job again.
     ///

@@ -230,6 +230,6 @@ fn receive(raw_body: &[u8], signature: Option<&str>, secret: &str, old_secret: &
 }
 ```
 
-There are nine types (`COURIER_EVENT_TYPES`), and `event.data.object` has that type's fields. Events carry ids and states, never customer details: read the job with `get_job` and work with that. A message more than 5 minutes old is refused.
+There are ten typed events (`COURIER_EVENT_TYPES`), `ping` included, and `event.data.object` has that type's fields. Events carry ids and states, never customer details: read the job with `get_job` and work with that. A message more than 5 minutes old is refused.
 
-The test button on the courier website sends an event with the type `ping`. It is not one of the nine and not about a job, and from a live address its `livemode` is `true`. Answer 2xx and do nothing else, as for any type you don't know.
+The test button on the courier website sends `ping`. It is not about a job, and from a live address its `livemode` is `true`: answer 2xx and do nothing else. A type this version does not know still comes through, as `CourierEventObject::Unknown`.
