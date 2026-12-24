@@ -1,0 +1,38 @@
+{
+  "id": "evt_0193b2f4-1c2d-7a3b-9c4d-5e6f7a8b9d05",
+  "type": "job.changed",
+  "apiVersion": "2026-11-25",
+  "createdAt": "2026-12-24T09:22:00.000Z",
+  "livemode": true,
+  "account": {
+    "id": "0193b2f4-0000-7000-8000-0000000acc02"
+  },
+  "sequence": 5,
+  "data": {
+    "object": {
+      "object": "job",
+      "id": "0193b2f4-0000-7000-8000-00000000d001",
+      "status": "IN_TRANSIT",
+      "riderId": "0193b2f4-0000-7000-8000-00000000a101",
+      "changes": [
+        "STOPS"
+      ],
+      "expiresAt": null,
+      "stops": [
+        {
+          "id": "0193b2f4-0000-7000-8000-00000000c001",
+          "kind": "PICKUP",
+          "position": 1,
+          "status": "COMPLETED"
+        },
+        {
+          "id": "0193b2f4-0000-7000-8000-00000000c002",
+          "kind": "DROPOFF",
+          "position": 2,
+          "status": "EN_ROUTE"
+        }
+      ],
+      "updatedAt": "2026-12-24T09:22:00.000Z"
+    }
+  }
+}

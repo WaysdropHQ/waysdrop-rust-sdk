@@ -47,7 +47,11 @@ impl WaysdropClient {
     pub fn new(opts: WaysdropClientOptions) -> Result<Self, WaysdropError> {
         validate_api_key(&opts.api_key)?;
         let timeout = opts.timeout.unwrap_or(Duration::from_secs(30));
-        let http = HttpClient::builder().timeout(timeout).build()?;
+        // A redirect that is followed would carry the `api-key` header to another address.
+        let http = HttpClient::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Self {
             base_url: opts
                 .base_url
@@ -399,12 +403,28 @@ impl WaysdropClient {
         }
 
         let resp = req.send().await?;
-        if resp.status().as_u16() == 204 {
+        let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
+            return Err(answer_error(
+                status,
+                "is a redirect. It is not followed, because your key would go along",
+            ));
+        }
+        if status == 204 {
             return Ok(Value::Null);
         }
 
-        let status = resp.status().as_u16();
-        let parsed: Value = resp.json().await.unwrap_or(Value::Null);
+        // Reading can fail or run out of time: that is an error, not an empty answer.
+        let bytes = resp.bytes().await?;
+        let parsed: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) if status < 400 || value.is_object() => value,
+                // Its text is not repeated: we don't know who wrote it.
+                _ => return Err(answer_error(status, "is not from the Waysdrop API")),
+            }
+        };
 
         if status >= 400 {
             let message = parsed
@@ -457,6 +477,23 @@ impl WaysdropClient {
         q.insert("currency".into(), c.to_string());
         Some(q)
     }
+}
+
+/// An answer the SDK cannot use. It says the status, and nothing the answer itself says.
+fn answer_error(status: u16, why: &str) -> WaysdropError {
+    WaysdropError::Api {
+        message: format!("the answer (status {status}) {why}"),
+        status_code: status,
+        details: None,
+        quota: None,
+        path: None,
+    }
+}
+
+/// Whether a token or secret is plain visible ASCII, as all that Waysdrop issues are. A
+/// space or a line break comes from a bad copy. O(n).
+pub(crate) fn is_plain_secret(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// `^[A-Za-z0-9_.:-]{1,255}$`. O(n).

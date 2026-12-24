@@ -5,6 +5,8 @@ edition = "2021"
 description = "Official Waysdrop Partner API SDK for Rust"
 license = "MIT"
 readme = "README.md"
+# The contract copy and the tests that read it stay in the repository.
+exclude = ["/contract", "/tests/courier_*.rs", "/tests/client_safety.rs", "/tests/support"]
 
 [dependencies]
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
@@ -19,11 +21,15 @@ base64 = "0.22"
 url = "2"
 percent-encoding = "2"
 rand = "0.8"
-tokio = { version = "1", features = ["rt", "macros"], optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
 
 [features]
 default = ["async"]
 async = ["dep:tokio"]
+
+[[example]]
+name = "courier_practice_job"
+required-features = ["async"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util"] }

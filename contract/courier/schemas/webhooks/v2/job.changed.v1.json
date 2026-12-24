@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.waysdrop.com/schemas/webhooks/job.changed.v1.json",
+  "title": "Waysdrop webhook: job.changed",
+  "description": "Envelope for `job.changed` (apiVersion 2026-11-25), sent to courier companies. The state, stops or pay of your job changed, or a request got more time or opened again. No customer details and no prices: read the job for those. Delivery is at least once: dedupe on `id`; drop events whose `sequence` is lower than one already seen for the same object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "apiVersion",
+    "createdAt",
+    "livemode",
+    "account",
+    "sequence",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "job.changed"
+    },
+    "apiVersion": {
+      "const": "2026-11-25"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Object"
+        },
+        "previous": {
+          "type": "object",
+          "description": "Changed fields only, when known"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object",
+        "id",
+        "status",
+        "riderId",
+        "changes",
+        "expiresAt",
+        "stops",
+        "updatedAt"
+      ],
+      "properties": {
+        "object": {
+          "const": "job"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The job. Read it with GET /api/courier/jobs/{id}."
+        },
+        "status": {
+          "enum": [
+            "ASSIGNING",
+            "PACKAGE_ASSIGNED",
+            "PACKAGE_COLLECTED",
+            "IN_TRANSIT",
+            "DELIVERED",
+            "PARTIALLY_DELIVERED",
+            "RETURNED",
+            "CANCELLED"
+          ],
+          "description": "Where the job is now. ASSIGNING: still a request. A final state comes here only with TRIP_PAY_REVIEW."
+        },
+        "riderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "STATUS",
+              "STOPS",
+              "PAY",
+              "EXPIRES_AT",
+              "PAYMENT_MISSED",
+              "TRIP_PAY_REVIEW"
+            ]
+          },
+          "description": "What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. STATUS and STOPS of one collection can come as two events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.",
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Answer the request before this. Null for a job."
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "position",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The stop."
+              },
+              "kind": {
+                "enum": [
+                  "PICKUP",
+                  "DROPOFF",
+                  "RETURN",
+                  "HANDOVER"
+                ],
+                "description": "What happens there."
+              },
+              "position": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Its place in the route. Null when skipped or cancelled."
+              },
+              "status": {
+                "enum": [
+                  "PENDING",
+                  "EN_ROUTE",
+                  "ARRIVED",
+                  "COMPLETED",
+                  "FAILED",
+                  "SKIPPED",
+                  "CANCELLED"
+                ],
+                "description": "Where it is now."
+              }
+            }
+          },
+          "description": "Every stop, in visiting order."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this happened."
+        }
+      }
+    }
+  }
+}
