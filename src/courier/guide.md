@@ -207,7 +207,7 @@ Three codes come from the SDK itself: `CONNECTION_FAILED`, `REQUEST_TIMED_OUT` a
 
 ### Webhooks
 
-`construct_courier_event` checks the signature and gives you the event. It needs no API key. Give it the body's bytes exactly as they arrived, not parsed JSON.
+`construct_courier_event` checks the signature and gives you the event. It needs no API key. Give it the body's bytes exactly as they arrived, not parsed JSON. Anybody can post to your address, so have your server stop reading a body at 1 MB.
 
 ```rust,no_run
 use waysdrop::courier::{construct_courier_event, CourierEventObject, VerifyWebhookV2Options};

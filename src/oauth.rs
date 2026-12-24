@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::client::is_plain_secret;
+use crate::client::{is_base_address, is_plain_secret};
 
 #[derive(Debug, Error)]
 pub enum OAuthError {
@@ -148,6 +148,13 @@ impl OAuthClient {
             .unwrap_or_else(|| infer_oauth_issuer(&opts.client_id))
             .trim_end_matches('/')
             .to_string();
+        // Without this, `build_authorize_url` would panic on it later.
+        if !is_base_address(&issuer) {
+            return Err(OAuthError::Request {
+                status: 0,
+                message: "issuer must be a full address, such as https://api.waysdrop.com".into(),
+            });
+        }
         let timeout = opts.timeout_ms.unwrap_or(30_000);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(timeout))

@@ -1,6 +1,7 @@
 //! The merchant, storefront and sign-in clients: a redirect would carry the key along, an
-//! answer that is not ours must not be repeated, every call has a time limit, and a token
-//! with a space or line break is never sent.
+//! answer that is not ours must not be repeated, every call has a time limit, a token with a
+//! space or line break is never sent, an id stays in its own route, and a bad address is
+//! refused when the client is made.
 
 mod support;
 
@@ -266,4 +267,92 @@ async fn a_token_with_a_space_or_line_break_is_refused_before_anything_is_sent()
     };
     assert!(OAuthClient::new(public).is_ok());
     assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_id_can_not_take_the_key_to_another_route() {
+    let server = in_turn(vec![ok(json!({}))]).await;
+    let client = merchant(&server.base_url, None);
+    let store = client.storefront().catalogue();
+    for id in ["", ".", ".."] {
+        for result in [
+            client.cancel_delivery_request(id).await.map(|_| ()),
+            client.delete_package(id).await,
+            client.get_delivery(id, None).await.map(|_| ()),
+            client
+                .get_payment_by_external_reference(id)
+                .await
+                .map(|_| ()),
+            store.get_store(id).await.map(|_| ()),
+            store.get_product("store-1", id, None).await.map(|_| ()),
+        ] {
+            assert!(
+                matches!(result, Err(WaysdropError::InvalidInput(_))),
+                "{id:?}: {result:?}"
+            );
+        }
+    }
+    assert!(server.requests().is_empty());
+
+    // Anything else stays one segment of its own route.
+    for id in ["../wallet", "a/b", "a?b=1", "a#b", "%2e%2e", "a\\..\\b"] {
+        let before = server.requests().len();
+        let _ = client.cancel_delivery_request(id).await;
+        let _ = client.delete_package(id).await;
+        let _ = client.get_delivery(id, None).await;
+        let _ = client.get_payment_by_external_reference(id).await;
+        let _ = store.get_store(id).await;
+        let sent = server.requests().split_off(before);
+        let routes = [
+            ("/api/request/", "/cancel"),
+            ("/api/package/", ""),
+            ("/api/deliveries/", ""),
+            ("/api/payments/by-external-reference/", ""),
+            ("/api/stores/", ""),
+        ];
+        assert_eq!(sent.len(), routes.len(), "{id:?}");
+        for (request, (before, after)) in sent.iter().zip(routes) {
+            let segment = request
+                .path
+                .strip_prefix(before)
+                .and_then(|rest| rest.strip_suffix(after))
+                .unwrap_or_else(|| panic!("{id:?} reached {}", request.path));
+            assert!(
+                !segment.contains('/') && request.query.is_empty(),
+                "{id:?}: {}",
+                request.path
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bad_address_is_refused_when_the_client_is_made() {
+    for bad in [
+        "",
+        "api.waysdrop.com",
+        "localhost:3000",
+        "ftp://x.example.com",
+        "https://",
+        "https://x.example.com/?k=PRIVATE",
+    ] {
+        let mut options = WaysdropClientOptions::new(API_KEY);
+        options.base_url = Some(bad.to_owned());
+        let error = WaysdropClient::new(options).map(|_| ()).unwrap_err();
+        assert!(
+            matches!(error, WaysdropError::InvalidInput(_)),
+            "{bad:?}: {error:?}"
+        );
+        assert!(!error.to_string().contains("PRIVATE"));
+
+        let error = OAuthClient::new(oauth_options(bad))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(oauth_status(&error), 0, "{bad:?}");
+        assert!(!error.to_string().contains("PRIVATE"));
+    }
+    let client = oauth("http://localhost:3000/");
+    assert!(client
+        .build_authorize_url(None, None, None)
+        .starts_with("http://localhost:3000/oauth/authorize?"));
 }

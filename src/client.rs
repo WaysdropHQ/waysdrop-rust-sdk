@@ -1,10 +1,11 @@
 use std::time::Duration;
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use serde::de::DeserializeOwned;
 use reqwest::Client as HttpClient;
 use crate::error::{infer_base_url, validate_api_key, WaysdropError};
+use crate::storefront::seg;
 use crate::multi_stop::{
     CreateMultiStopDelivery, DeliveryStopsRequest, MultiStopDeliveryResult, MultiStopQuote,
 };
@@ -52,12 +53,17 @@ impl WaysdropClient {
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        let base_url = opts
+            .base_url
+            .unwrap_or_else(|| infer_base_url(&opts.api_key).to_string());
+        if !is_base_address(&base_url) {
+            // Not repeated: an address can hold a password.
+            return Err(WaysdropError::InvalidInput(
+                "base_url must be a full address, such as https://api.waysdrop.com".into(),
+            ));
+        }
         Ok(Self {
-            base_url: opts
-                .base_url
-                .unwrap_or_else(|| infer_base_url(&opts.api_key).to_string())
-                .trim_end_matches('/')
-                .to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
             api_key: opts.api_key,
             http,
             display_currency: opts.display_currency,
@@ -183,7 +189,7 @@ impl WaysdropClient {
         delivery_id: &str,
     ) -> Result<CancelDeliveryResponse, WaysdropError> {
         self.post_decoded(
-            &format!("/api/request/{delivery_id}/cancel"),
+            &format!("/api/request/{}/cancel", seg(delivery_id)),
             json!({}),
             None,
         )
@@ -200,8 +206,14 @@ impl WaysdropClient {
     }
 
     pub async fn delete_package(&self, package_id: &str) -> Result<(), WaysdropError> {
-        self.request("DELETE", &format!("/api/package/{package_id}"), None, None, &[])
-            .await?;
+        self.request(
+            "DELETE",
+            &format!("/api/package/{}", seg(package_id)),
+            None,
+            None,
+            &[],
+        )
+        .await?;
         Ok(())
     }
 
@@ -383,6 +395,12 @@ impl WaysdropClient {
         query: Option<Vec<(String, String)>>,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value, WaysdropError> {
+        // An empty id, "." or "..", would take the key to another route.
+        if path.split('/').skip(1).any(is_empty_or_dots) {
+            return Err(WaysdropError::InvalidInput(
+                "an id is empty, \".\" or \"..\": nothing was sent".into(),
+            ));
+        }
         let url = format!("{}{}", self.base_url, path);
         let mut req = self.http.request(method.parse().unwrap(), &url);
         // A caller can never override auth: these two are always the client's own.
@@ -488,6 +506,26 @@ fn answer_error(status: u16, why: &str) -> WaysdropError {
         quota: None,
         path: None,
     }
+}
+
+/// Whether a path segment is empty or a dot segment. A URL parser reads `%2E` as a dot, so
+/// the segment is decoded first. O(n).
+fn is_empty_or_dots(segment: &str) -> bool {
+    matches!(
+        percent_decode_str(segment).collect::<Vec<u8>>().as_slice(),
+        b"" | b"." | b".."
+    )
+}
+
+/// Whether calls can be sent to this address: `http` or `https` with a host, and no `?` or
+/// `#` that a path would end up behind.
+pub(crate) fn is_base_address(text: &str) -> bool {
+    url::Url::parse(text).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
 }
 
 /// Whether a token or secret is plain visible ASCII, as all that Waysdrop issues are. A
