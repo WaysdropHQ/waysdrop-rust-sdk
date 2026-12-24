@@ -183,7 +183,7 @@ open_enum! {
         ///
         /// Call from your server, and replace this key.
         SecretKeyInBrowser = "SECRET_KEY_IN_BROWSER",
-        /// 503. We cannot take this change right now. Reads still work.
+        /// 503. We cannot take this call right now. Reads often still work; in maintenance nothing does.
         ///
         /// Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done.
         ServiceBusy = "SERVICE_BUSY",
@@ -305,7 +305,7 @@ pub const COURIER_ERRORS: &[CourierErrorInfo] = &[
     CourierErrorInfo { code: CourierErrorCode::RiderNotEligible, status: 422, meaning: "This rider cannot take the job or vehicle.", what_to_do: "See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider." },
     CourierErrorInfo { code: CourierErrorCode::RiderNotFound, status: 404, meaning: "No rider of yours has this id.", what_to_do: "Use an `id` from `listRiders`. An invited rider has none until they accept." },
     CourierErrorInfo { code: CourierErrorCode::SecretKeyInBrowser, status: 403, meaning: "The call came from a web page, where anyone can copy the key.", what_to_do: "Call from your server, and replace this key." },
-    CourierErrorInfo { code: CourierErrorCode::ServiceBusy, status: 503, meaning: "We cannot take this change right now. Reads still work.", what_to_do: "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done." },
+    CourierErrorInfo { code: CourierErrorCode::ServiceBusy, status: 503, meaning: "We cannot take this call right now. Reads often still work; in maintenance nothing does.", what_to_do: "Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done." },
     CourierErrorInfo { code: CourierErrorCode::StopsInvalidInput, status: 400, meaning: "A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup.", what_to_do: "Fix the field in `details.field`." },
     CourierErrorInfo { code: CourierErrorCode::StopNotFound, status: 404, meaning: "No such stop, or this rider does not have its job.", what_to_do: "Read the job: check `riderId` and the stop ids." },
     CourierErrorInfo { code: CourierErrorCode::StopOutOfOrder, status: 409, meaning: "Another stop comes first.", what_to_do: "Work on the job's `nextStopId`." },
@@ -1040,19 +1040,19 @@ open_enum! {
     /// Where the check of the trip pay is.
     ///
     /// - `UNDER_REVIEW`: staff are checking it; nothing is paid yet. Next: `APPROVED` or `REJECTED`. Do: nothing, wait for `job.changed`
-    /// - `APPROVED`: final. It was paid to your company
+    /// - `APPROVED`: final. It is paid to your company: at once, or, for a drop-off approved while the job still runs, with the job's `pay`
     /// - `REJECTED`: final. It is not paid. Contact support if you have a question
     TripPayReviewStatus {
         /// staff are checking it; nothing is paid yet. Next: `APPROVED` or `REJECTED`. Do: nothing, wait for `job.changed`
         UnderReview = "UNDER_REVIEW",
-        /// final. It was paid to your company
+        /// final. It is paid to your company: at once, or, for a drop-off approved while the job still runs, with the job's `pay`
         Approved = "APPROVED",
         /// final. It is not paid. Contact support if you have a question
         Rejected = "REJECTED",
     }
 }
 
-/// The check of the pay for a failed pickup.
+/// The check of the pay for a failed pickup or drop-off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TripPayReview {
@@ -1102,10 +1102,10 @@ pub struct JobStop {
     /// Why it failed. Null unless it failed, or while `graceEndsAt` runs.
     #[serde(rename = "failedReason")]
     pub failed_reason: Option<StopFailReason>,
-    /// What the trip to this failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it.
+    /// What the trip to this failed stop earns, after commission. For a drop-off it is the way there and the way back, and it is set only if staff checked it: else that pay is just part of the job's `pay`. Null when it earns nothing, while staff check it, and when they reject it.
     #[serde(rename = "tripPay")]
     pub trip_pay: Option<MoneyWire>,
-    /// Set when Waysdrop staff check that pay first. It stays here after the job is over. Null: no check.
+    /// Set when Waysdrop staff check that pay first. It stays here after the job is over. Until they approve, the job's `pay` leaves it out. Null: no check.
     #[serde(rename = "tripPayReview")]
     pub trip_pay_review: Option<TripPayReview>,
     /// A failure was reported, and counts from this time. Until then the stop can still be completed. Null: none reported.
@@ -1374,10 +1374,10 @@ pub struct StopActionResult {
     /// Drop-offs a failed pickup made pointless. Else empty.
     #[serde(rename = "skippedStopIds")]
     pub skipped_stop_ids: Vec<String>,
-    /// What the trip to a failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it.
+    /// What the trip to a failed stop earns, after commission. For a drop-off, set only if staff checked it. Null when it earns nothing, while staff check it, and when they reject it.
     #[serde(rename = "tripPay")]
     pub trip_pay: Option<MoneyWire>,
-    /// Set when Waysdrop staff check the trip pay of a failed pickup before paying it. Null: no check.
+    /// Set when Waysdrop staff check the trip pay of a failed pickup or drop-off before paying it. A drop-off is checked when only your server said the rider was there. Null: no check.
     #[serde(rename = "tripPayReview")]
     pub trip_pay_review: Option<TripPayReview>,
 }
@@ -2633,7 +2633,7 @@ pub struct EventStop {
 
 /// `data.object` of `job.changed`: The state, stops or pay of your job changed, or a request got more time or opened again.
 ///
-/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
+/// Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup or drop-off. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct JobChangedObject {
@@ -2646,7 +2646,7 @@ pub struct JobChangedObject {
     /// The rider who has the job. Null for a request, or while the job rests at a sorting centre, between two riders.
     #[serde(rename = "riderId")]
     pub rider_id: Option<String>,
-    /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup; read the job. This one can come after the job is over.
+    /// What changed. For PAY, read the job. PAYMENT_MISSED: you accepted, the customer did not pay in time, and the request is open again. The rider who accepted can't accept it again; another rider of yours can, while the job lists them in offers. A collection sends separate STOPS and STATUS events. TRIP_PAY_REVIEW: staff decided about the pay of a failed pickup or drop-off; read the job. This one can come after the job is over.
     pub changes: Vec<JobChange>,
     /// Answer the request before this. Null for a job.
     #[serde(rename = "expiresAt")]
@@ -3278,11 +3278,13 @@ impl CourierClient {
     ///
     /// A failed drop-off adds a `RETURN` stop: take the goods back. A failed pickup skips the drop-offs that needed it, and ends the job (`CANCELLED`) when nothing is left. A return can't fail: contact support.
     ///
-    /// **Pay for a failed pickup.** The trip can still earn pay. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips. While they check, `tripPay` is null and `tripPayReview` is:
+    /// **Pay for a failed stop.** The trip can still earn pay: to a failed pickup, and to a failed drop-off and back. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips to a pickup. While they check, `tripPay` is null and `tripPayReview` is:
     /// ```text
     /// { "status": "UNDER_REVIEW", "amount": { "amountMinor": "50000", "currency": "NGN" } }
     /// ```
-    /// You see it in this answer when the pickup fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the pickup.
+    /// You see it in this answer when the stop fails at once, and always on the stop in `get_job`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the stop, both on arriving and when it failed.
+    ///
+    /// A failed drop-off that waits still adds its `RETURN` stop at once: take the goods back as usual. Until staff approve, the job's `pay` leaves out the whole trip to that drop-off and back. A job that ends first is paid without it, and an approval pays it on its own.
     ///
     /// **Permission:** `jobs:run`.
     ///
@@ -3293,7 +3295,7 @@ impl CourierClient {
 
     /// Make a practice job.
     ///
-    /// Makes a request that two invented riders can take. It rings nobody and moves no money. Next: `list_job_requests`.
+    /// Makes a request that the two invented riders can take, and your own practice riders who are ready (see Riders in practice). It rings nobody and moves no money. Next: `list_job_requests`.
     ///
     /// 50 a day. Practice jobs are deleted after 7 days.
     ///
@@ -3356,7 +3358,7 @@ impl CourierClient {
 
     /// One rider.
     ///
-    /// By rider id, or by `invitationId` while nobody has accepted.
+    /// By rider id, or by `invitationId`: before they accept you get the open invitation, after it the rider, with their `id`.
     ///
     /// **Permission:** `riders:manage`.
     ///

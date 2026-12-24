@@ -42,7 +42,7 @@ info:
 
         **What practice can't show:** `RIDER_IS_OWNER`, `TOO_MANY_UNPAID`, an invitation that is declined or runs out after 7 days, `job.unassigned` and jobs through a sorting centre. Vehicle type ids are not the live ones: never hard-code them. An event that nobody asked for, such as a request running out, may come a little late.
 
-        **Riders in practice:** a rider you invite is `PENDING` with `id` null, and accepts by themselves about 5 seconds later (`rider.updated`). Inviting the same person again replaces the first invitation. The two invented riders always have a position. A rider you invite needs a vehicle and a position (`sendRiderLocations`) before they are asked for new jobs.
+        **Riders in practice:** a rider you invite is `PENDING` with `id` null, and accepts by themselves about 5 seconds later (`rider.updated`). Inviting the same person again replaces the first invitation. The two invented riders always have a position. Practice jobs ask your own riders too, once they are ready: they have no other practice job running, a vehicle of the type Motorcycle that is `AVAILABLE` (every practice job asks for one), and a position from the last 24 hours (`sendRiderLocations`). At most five riders are asked for a job, the invented ones included. The order in `offers` is not fixed: find a rider by `riderId`.
 
         Test events and what your test keys did are kept for 7 days.
 
@@ -70,7 +70,7 @@ info:
         ## Keys and permissions
         - Send the key in the `api-key` header, from your server only. Never put it in an app or a web page.
         - Only the company's owner can make one, and ticks what it may do (`CourierScope`). A live key also needs a verified company.
-        - No call can withdraw, send or spend money, or see bank details. Finishing a job pays the company as it does in the app. Pay for a failed pickup can wait for a check by staff (`failStop`).
+        - No call can withdraw, send or spend money, or see bank details. Finishing a job pays the company as it does in the app. Pay for a failed pickup or drop-off can wait for a check by staff (`failStop`).
         - A merchant or store key does not work here, and a courier key works nowhere else.
 
         ## Always say which rider
@@ -116,7 +116,7 @@ info:
         | `COMPANY_NOT_ACTIVE` | 403 | The company is paused, suspended, closed or, for a live key, no longer verified. | The owner must contact Waysdrop support. |
         | `VALIDATION_FAILED` | 400 | The request has a missing, wrong or unknown field. | Fix each field listed in `details.errors`. |
         | `RATE_LIMITED` | 429 | Too many calls. `details.limit` names the limit. | Wait `Retry-After` seconds, then double the wait each time it happens again. |
-        | `SERVICE_BUSY` | 503 | We cannot take this change right now. Reads still work. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
+        | `SERVICE_BUSY` | 503 | We cannot take this call right now. Reads often still work; in maintenance nothing does. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
         | `INTERNAL_ERROR` | 500 | Something broke on our side. | Try again with the same `Idempotency-Key`, more slowly each time. If it stays, send us the `correlationId`. |
 
         Some errors come before we read your fields. A JSON body over 5 MB is 413 `UPLOAD_TOO_LARGE`: send less at a time. JSON nested more than 32 levels deep is `VALIDATION_FAILED`. An encoding or charset we don't take is `VALIDATION_FAILED` with status 415: send plain JSON in UTF-8, with `Content-Type: application/json`.
@@ -155,7 +155,7 @@ info:
         - `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (seconds) are about the limit closest to running out.
         - A 429 names the limit in `details.limit`. Wait `Retry-After` seconds, double the wait on each further 429, and add a random part of a second.
         - The two rows about an internet address count by address, whatever key is sent. They answer 429 `RATE_LIMITED` with `details.limit` `requests_per_ip` or `refused_keys_per_address`, `details.max` and `details.retryAfterSeconds`. A refused key is one that is unknown, switched off or expired; after 30 of them the next one gets this 429 instead of its 401. Good keys from that address still work.
-        - If we can't check limits for a moment, changes answer 503 `SERVICE_BUSY` with `Retry-After`. Reads still work. Too many practice changes of your company at once answer the same.
+        - If we can't check limits for a moment, changes answer 503 `SERVICE_BUSY` with `Retry-After`. Reads still work. Maintenance answers the same code with `Retry-After: 300`: on every call, or only on changes while Waysdrop is read-only. Too many practice changes of your company at once answer the same.
         - These are the starting numbers. `getCourierAccount` has yours.
 
         ## Lists, money and time
@@ -171,7 +171,7 @@ info:
         | `job.request_closed` | None of your riders can take it any more. When the time simply ran out, this comes when Waysdrop next asks for couriers, not at that minute: go by `expiresAt` |
         | `job.assigned` | A rider of yours has the job, or it moved to another rider of yours |
         | `job.unassigned` | The job left your company. Treat every `reason` the same: tell the rider to stop |
-        | `job.changed` | Its state, stops or pay changed, or a request got more time or opened again. Also when a package is collected, and when staff decide about the pay of a failed pickup. A collection sends several: first with `STOPS`, then with `STATUS` (`PACKAGE_COLLECTED`, then `IN_TRANSIT`). With `PAYMENT_MISSED` and `expiresAt` null, none of your riders can take the job now: `job.request_closed` follows when the request ends |
+        | `job.changed` | Its state, stops or pay changed, or a request got more time or opened again. Also when a package is collected, and when staff decide about the pay of a failed pickup or drop-off. A collection sends several: first with `STOPS`, then with `STATUS` (`PACKAGE_COLLECTED`, then `IN_TRANSIT`). With `PAYMENT_MISSED` and `expiresAt` null, none of your riders can take the job now: `job.request_closed` follows when the request ends |
         | `job.cancelled` | It was cancelled |
         | `job.completed` | It is over: delivered, partly delivered or returned |
         | `rider.updated` | A rider answered an invitation, left, or changed |
@@ -2305,11 +2305,13 @@ paths:
 
                 A failed drop-off adds a `RETURN` stop: take the goods back. A failed pickup skips the drop-offs that needed it, and ends the job (`CANCELLED`) when nothing is left. A return can't fail: contact support.
 
-                **Pay for a failed pickup.** The trip can still earn pay. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips. While they check, `tripPay` is null and `tripPayReview` is:
+                **Pay for a failed stop.** The trip can still earn pay: to a failed pickup, and to a failed drop-off and back. If only your API calls said where the rider was, and the rider's own Waysdrop app did not, staff check the trip before we pay it. We can also check other trips to a pickup. While they check, `tripPay` is null and `tripPayReview` is:
                 ```
                 { "status": "UNDER_REVIEW", "amount": { "amountMinor": "50000", "currency": "NGN" } }
                 ```
-                You see it in this answer when the pickup fails at once, and always on the stop in `getJob`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the pickup.
+                You see it in this answer when the stop fails at once, and always on the stop in `getJob`, also after the job is over. You need to do nothing: `job.changed` comes when it is `APPROVED` (paid, and `tripPay` is filled in) or `REJECTED` (not paid). This check is not needed when the rider had the Waysdrop app open at the stop, both on arriving and when it failed.
+
+                A failed drop-off that waits still adds its `RETURN` stop at once: take the goods back as usual. Until staff approve, the job's `pay` leaves out the whole trip to that drop-off and back. A job that ends first is paid without it, and an approval pays it on its own.
 
                 **Permission:** `jobs:run`.
 
@@ -2507,7 +2509,7 @@ paths:
                 scope: Per key.
             summary: Make a practice job
             description: |
-                Makes a request that two invented riders can take. It rings nobody and moves no money. Next: `listJobRequests`.
+                Makes a request that the two invented riders can take, and your own practice riders who are ready (see Riders in practice). It rings nobody and moves no money. Next: `listJobRequests`.
 
                 50 a day. Practice jobs are deleted after 7 days.
 
@@ -3121,7 +3123,7 @@ paths:
                 scope: Per key.
             summary: One rider
             description: |
-                By rider id, or by `invitationId` while nobody has accepted.
+                By rider id, or by `invitationId`: before they accept you get the open invitation, after it the rider, with their `id`.
 
                 **Permission:** `riders:manage`.
 
@@ -4474,7 +4476,7 @@ webhooks:
             operationId: onJobChanged
             tags: [Webhooks]
             summary: "The state, stops or pay of your job changed, or a request got more time or opened again."
-            description: "Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends."
+            description: "Sent when: the job or one of its stops moves to another state, stops are added or removed, the pay changes, the deadline of a request moves, or an accepted request is not paid in time and opens again, or staff decide about the pay of a failed pickup or drop-off. Not for a change that has its own event (assigned, cancelled, completed). A collection sends several events, first with STOPS and then with STATUS: read the job after each. With PAYMENT_MISSED and expiresAt null, none of your riders can take the job now; job.request_closed follows when the request ends."
             security: []
             requestBody:
                 required: true
@@ -4681,7 +4683,7 @@ components:
             name: riderId
             in: path
             required: true
-            description: "The rider's `id`, or the `invitationId` of an open invitation."
+            description: "The rider's `id`, or the `invitationId`. To read a rider, the `invitationId` also works after they accept; to withdraw, only while the invitation is open."
             schema:
                 type: string
                 format: uuid
@@ -6035,7 +6037,7 @@ components:
                 | `RIDER_NOT_ELIGIBLE` | 422 | This rider cannot take the job or vehicle. | See `details.reason` (`RiderIneligibleReason`) and fix it, or choose another rider. |
                 | `RIDER_NOT_FOUND` | 404 | No rider of yours has this id. | Use an `id` from `listRiders`. An invited rider has none until they accept. |
                 | `SECRET_KEY_IN_BROWSER` | 403 | The call came from a web page, where anyone can copy the key. | Call from your server, and replace this key. |
-                | `SERVICE_BUSY` | 503 | We cannot take this change right now. Reads still work. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
+                | `SERVICE_BUSY` | 503 | We cannot take this call right now. Reads often still work; in maintenance nothing does. | Wait `Retry-After` seconds, then send the same request again (with the same `Idempotency-Key`, on the calls that take one). Nothing was done. |
                 | `STOPS_INVALID_INPUT` | 400 | A value cannot be used here, for example an old `location.capturedAt`, or a `code` at a pickup. | Fix the field in `details.field`. |
                 | `STOP_NOT_FOUND` | 404 | No such stop, or this rider does not have its job. | Read the job: check `riderId` and the stop ids. |
                 | `STOP_OUT_OF_ORDER` | 409 | Another stop comes first. | Work on the job's `nextStopId`. |
@@ -6591,12 +6593,12 @@ components:
                 Where the check of the trip pay is.
 
                 - `UNDER_REVIEW`: staff are checking it; nothing is paid yet. Next: `APPROVED` or `REJECTED`. Do: nothing, wait for `job.changed`
-                - `APPROVED`: final. It was paid to your company
+                - `APPROVED`: final. It is paid to your company: at once, or, for a drop-off approved while the job still runs, with the job's `pay`
                 - `REJECTED`: final. It is not paid. Contact support if you have a question
             enum: [UNDER_REVIEW, APPROVED, REJECTED]
         TripPayReview:
             type: object
-            description: The check of the pay for a failed pickup.
+            description: The check of the pay for a failed pickup or drop-off.
             required: [status, amount]
             properties:
                 status:
@@ -6698,12 +6700,12 @@ components:
                         - $ref: "#/components/schemas/StopFailReason"
                         - type: "null"
                 tripPay:
-                    description: "What the trip to this failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it."
+                    description: "What the trip to this failed stop earns, after commission. For a drop-off it is the way there and the way back, and it is set only if staff checked it: else that pay is just part of the job's `pay`. Null when it earns nothing, while staff check it, and when they reject it."
                     anyOf:
                         - $ref: "#/components/schemas/MoneyWire"
                         - type: "null"
                 tripPayReview:
-                    description: "Set when Waysdrop staff check that pay first. It stays here after the job is over. Null: no check."
+                    description: "Set when Waysdrop staff check that pay first. It stays here after the job is over. Until they approve, the job's `pay` leaves it out. Null: no check."
                     anyOf:
                         - $ref: "#/components/schemas/TripPayReview"
                         - type: "null"
@@ -7249,12 +7251,12 @@ components:
                         type: string
                         format: uuid
                 tripPay:
-                    description: "What the trip to a failed pickup earns, after commission. Null when it earns nothing, while staff check it, and when they reject it."
+                    description: "What the trip to a failed stop earns, after commission. For a drop-off, set only if staff checked it. Null when it earns nothing, while staff check it, and when they reject it."
                     anyOf:
                         - $ref: "#/components/schemas/MoneyWire"
                         - type: "null"
                 tripPayReview:
-                    description: "Set when Waysdrop staff check the trip pay of a failed pickup before paying it. Null: no check."
+                    description: "Set when Waysdrop staff check the trip pay of a failed pickup or drop-off before paying it. A drop-off is checked when only your server said the rider was there. Null: no check."
                     anyOf:
                         - $ref: "#/components/schemas/TripPayReview"
                         - type: "null"
