@@ -26,13 +26,26 @@ pub struct DiscoveryDocument {
     pub scopes_supported: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct TokenResponse {
     pub access_token: String,
     pub token_type: String,
     pub expires_in: i64,
     pub refresh_token: String,
     pub scope: String,
+}
+
+/// Shows the tokens as `***`.
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse")
+            .field("access_token", &"***")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("refresh_token", &"***")
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -43,11 +56,27 @@ pub struct UserInfo {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PkcePair {
     pub code_verifier: String,
     pub code_challenge: String,
     pub code_challenge_method: String,
+}
+
+/// Shows the verifier as `***`, and the challenge too when it is the verifier (`plain`).
+impl std::fmt::Debug for PkcePair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let challenge = if self.code_challenge == self.code_verifier {
+            "***"
+        } else {
+            &self.code_challenge
+        };
+        f.debug_struct("PkcePair")
+            .field("code_verifier", &"***")
+            .field("code_challenge", &challenge)
+            .field("code_challenge_method", &self.code_challenge_method)
+            .finish()
+    }
 }
 
 pub struct OAuthClientOptions {
@@ -82,7 +111,11 @@ pub fn validate_client_id(client_id: &str) -> Result<(), OAuthError> {
     if re.is_match(client_id) {
         Ok(())
     } else {
-        Err(OAuthError::InvalidClientId(client_id.to_string()))
+        // Not repeated: a secret pasted here by mistake would reach your logs.
+        Err(OAuthError::InvalidClientId(
+            "expected wdo_live_ or wdo_staging_ and 32 hex characters (what was given is not shown)"
+                .to_string(),
+        ))
     }
 }
 
@@ -110,6 +143,13 @@ pub fn generate_pkce_pair() -> PkcePair {
     }
 }
 
+/// The address to send the person to, to sign in.
+///
+/// # Panics
+///
+/// When `authorization_endpoint` is not a full address. Check one that you did not write
+/// yourself. [`OAuthClient::build_authorize_url`] does not panic: [`OAuthClient::new`] refuses
+/// an issuer it could not use.
 pub fn build_authorize_url(
     authorization_endpoint: &str,
     client_id: &str,

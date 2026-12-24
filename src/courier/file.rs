@@ -44,6 +44,10 @@ impl CourierFile {
 
     /// A stream, such as a `tokio::fs::File` or the body of a download. Reading stops past
     /// 9 MB.
+    ///
+    /// The whole stream is read before the call is sent, and the time limit (`timeout`)
+    /// starts only after that. So a stream that stalls keeps the call waiting: put your own
+    /// limit around it, for example with `tokio::time::timeout`.
     pub fn reader(reader: impl AsyncRead + Send + Unpin + 'static) -> Self {
         Self(Source::Reader(Box::new(reader)))
     }

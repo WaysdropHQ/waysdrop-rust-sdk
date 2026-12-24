@@ -520,12 +520,16 @@ fn is_empty_or_dots(segment: &str) -> bool {
 /// Whether calls can be sent to this address: `http` or `https` with a host, and no `?` or
 /// `#` that a path would end up behind.
 pub(crate) fn is_base_address(text: &str) -> bool {
-    url::Url::parse(text).is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url.has_host()
-            && url.query().is_none()
-            && url.fragment().is_none()
-    })
+    // Paths are appended to the text, so the result must parse too: a space at the end is
+    // trimmed off the address alone, but ends up inside the host once a path follows.
+    let with_path = format!("{}/path", text.trim_end_matches('/'));
+    url::Url::parse(text).is_ok()
+        && url::Url::parse(&with_path).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
 }
 
 /// Whether a token or secret is plain visible ASCII, as all that Waysdrop issues are. A

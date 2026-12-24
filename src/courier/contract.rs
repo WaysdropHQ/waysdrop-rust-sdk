@@ -786,7 +786,7 @@ pub struct PracticePoint {
 }
 
 /// What a real person would know. Only on practice jobs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PracticeHelp {
     /// The receiver's code: send it to `complete_stop`.
@@ -801,6 +801,17 @@ pub struct PracticeHelp {
     /// Send this one to see `TOO_FAR_FROM_STOP`.
     #[serde(rename = "standTooFar")]
     pub stand_too_far: PracticePoint,
+}
+
+impl std::fmt::Debug for PracticeHelp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PracticeHelp")
+            .field("dropoff_code", &super::Hidden)
+            .field("wrong_code", &self.wrong_code)
+            .field("stand_here", &self.stand_here)
+            .field("stand_too_far", &self.stand_too_far)
+            .finish()
+    }
 }
 
 /// A job your riders can take. Nothing about the customer is in it: accept first.
@@ -1455,7 +1466,7 @@ open_enum! {
 }
 
 /// What the rider shows at a pickup. Secret.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PickupCode {
     /// The pickup.
@@ -1478,6 +1489,20 @@ pub struct PickupCode {
     /// True: the contact has their link.
     #[serde(rename = "linkSent")]
     pub link_sent: bool,
+}
+
+impl std::fmt::Debug for PickupCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PickupCode")
+            .field("stop_id", &self.stop_id)
+            .field("rider_id", &self.rider_id)
+            .field("code", &super::Hidden)
+            .field("qr_text", &super::Hidden)
+            .field("expires_at", &self.expires_at)
+            .field("confirm_by", &self.confirm_by)
+            .field("link_sent", &self.link_sent)
+            .finish()
+    }
 }
 
 open_enum! {
@@ -1585,7 +1610,7 @@ impl PhotoFallback {
 }
 
 /// How the stop was finished.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct CompleteStopRequest {
     /// The rider this is about. Required: we never guess it from the key.
@@ -1605,6 +1630,19 @@ pub struct CompleteStopRequest {
     /// Only at a pickup, when nobody can confirm the code.
     #[serde(rename = "photoFallback", skip_serializing_if = "Option::is_none")]
     pub photo_fallback: Option<PhotoFallback>,
+}
+
+impl std::fmt::Debug for CompleteStopRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompleteStopRequest")
+            .field("rider_id", &self.rider_id)
+            .field("location", &self.location)
+            .field("code", &self.code.as_ref().map(|_| super::Hidden))
+            .field("proof_ids", &self.proof_ids)
+            .field("receiver_name", &self.receiver_name)
+            .field("photo_fallback", &self.photo_fallback)
+            .finish()
+    }
 }
 
 impl CompleteStopRequest {

@@ -15,6 +15,7 @@ mod list;
 
 pub use client::{CourierClient, CourierClientOptions};
 pub use contract::*;
+use enums::Hidden;
 pub use error::{CourierError, CourierErrorDetails, CourierErrorInfo, CourierFailure};
 pub use events::{construct_courier_event, CourierEvent, CourierEventAccount, CourierEventData};
 pub use file::CourierFile;

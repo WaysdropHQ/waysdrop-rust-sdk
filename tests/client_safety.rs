@@ -1,7 +1,7 @@
 //! The merchant, storefront and sign-in clients: a redirect would carry the key along, an
 //! answer that is not ours must not be repeated, every call has a time limit, a token with a
-//! space or line break is never sent, an id stays in its own route, and a bad address is
-//! refused when the client is made.
+//! space or line break is never sent, an id stays in its own route, a bad address is
+//! refused when the client is made, and printing shows no secret.
 
 mod support;
 
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use support::{in_turn, ok, text, Reply};
+use waysdrop::oauth::{validate_client_id, PkcePair, TokenResponse};
 use waysdrop::{
     OAuthClient, OAuthClientOptions, OAuthError, ShopperToken, WaysdropClient,
     WaysdropClientOptions, WaysdropError,
@@ -355,4 +356,73 @@ fn a_bad_address_is_refused_when_the_client_is_made() {
     assert!(client
         .build_authorize_url(None, None, None)
         .starts_with("http://localhost:3000/oauth/authorize?"));
+}
+
+#[test]
+fn an_accepted_issuer_never_makes_build_authorize_url_panic() {
+    let ends = [
+        "", " ", "  ", "\n", "\t", "\u{0}", "/", " /", "/ ", "/base", "/base ", ":80", ":80 ",
+        ":x", "%", "\\",
+    ];
+    for start in ["", " ", "\n"] {
+        for end in ends {
+            let issuer = format!("{start}https://x.example.com{end}");
+            if let Ok(client) = OAuthClient::new(oauth_options(&issuer)) {
+                client.build_authorize_url(Some("openid"), Some("state"), None);
+            }
+        }
+    }
+    // A space after the host is refused, for the merchant client too.
+    for bad in [
+        "https://x.example.com ",
+        "https://x.example.com:80 ",
+        " https://x.example.com ",
+    ] {
+        OAuthClient::new(oauth_options(bad))
+            .map(|_| ())
+            .unwrap_err();
+        let mut options = WaysdropClientOptions::new(API_KEY);
+        options.base_url = Some(bad.to_owned());
+        WaysdropClient::new(options).map(|_| ()).unwrap_err();
+    }
+}
+
+#[test]
+fn a_wrong_client_id_is_not_repeated() {
+    let error = validate_client_id("PRIVATE_secret_pasted_here").unwrap_err();
+    assert!(matches!(&error, OAuthError::InvalidClientId(text) if !text.contains("PRIVATE")));
+    let options = OAuthClientOptions {
+        client_id: "PRIVATE".into(),
+        ..oauth_options("https://x.example.com")
+    };
+    let error = OAuthClient::new(options).map(|_| ()).unwrap_err();
+    assert!(!format!("{error:?} {error}").contains("PRIVATE"));
+}
+
+#[test]
+fn printing_tokens_and_the_verifier_shows_neither() {
+    let tokens: TokenResponse = serde_json::from_value(json!({
+        "access_token": "PRIVATE_access", "token_type": "Bearer", "expires_in": 3600,
+        "refresh_token": "PRIVATE_refresh", "scope": "openid"
+    }))
+    .unwrap();
+    let printed = format!("{tokens:?} {tokens:#?}");
+    assert!(
+        !printed.contains("PRIVATE") && printed.contains("Bearer"),
+        "{printed}"
+    );
+
+    // With the `plain` method the challenge is the verifier.
+    for (challenge, method) in [("abc123-challenge", "S256"), ("PRIVATE_verifier", "plain")] {
+        let pair = PkcePair {
+            code_verifier: "PRIVATE_verifier".into(),
+            code_challenge: challenge.into(),
+            code_challenge_method: method.into(),
+        };
+        let printed = format!("{pair:?} {pair:#?}");
+        assert!(
+            !printed.contains("PRIVATE") && printed.contains(method),
+            "{printed}"
+        );
+    }
 }

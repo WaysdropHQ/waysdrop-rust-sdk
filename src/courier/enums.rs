@@ -1,4 +1,13 @@
-//! The two kinds of enum in the generated code.
+//! What the generated code uses: its two kinds of enum, and how it hides a code.
+
+/// Stands in `Debug` for a delivery or pickup code, which must not reach a log.
+pub(crate) struct Hidden;
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
 
 /// An enum the API sends. It has `Unknown(String)`: a newer API can send a value that did not
 /// exist when this version was made, and that must not break anything.

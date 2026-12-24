@@ -650,3 +650,53 @@ async fn a_file_over_9_mb_or_missing_is_refused_before_anything_is_sent() {
     assert_eq!(server.requests().len(), 1);
     std::fs::remove_file(path).unwrap();
 }
+
+// ------------------------------------------------------------ logs, limits
+
+#[test]
+fn printing_shows_no_delivery_or_pickup_code() {
+    let pickup: PickupCode = serde_json::from_value(json!({
+        "stopId": STOP, "riderId": RIDER, "code": "0482", "qrText": "v1.PRIVATEQR",
+        "expiresAt": "2026-12-24T09:21:00.000Z", "confirmBy": "CONTACT", "linkSent": true
+    }))
+    .unwrap();
+    let practice: PracticeHelp = serde_json::from_value(json!({
+        "dropoffCode": "0482", "wrongCode": "1111",
+        "standHere": { "lat": 6.5, "lon": 3.4 }, "standTooFar": { "lat": 6.6, "lon": 3.4 }
+    }))
+    .unwrap();
+    let complete = CompleteStopRequest::new(RIDER, RiderLocation::new(6.5, 3.4)).code("0482");
+    for printed in [
+        format!("{pickup:?} {pickup:#?}"),
+        format!("{practice:?} {practice:#?}"),
+        format!("{complete:?} {complete:#?}"),
+    ] {
+        assert!(
+            !printed.contains("0482") && !printed.contains("PRIVATEQR"),
+            "{printed}"
+        );
+        assert!(printed.contains("***"), "{printed}");
+    }
+    assert!(format!("{pickup:?}").contains(STOP));
+    let without = CompleteStopRequest::new(RIDER, RiderLocation::new(6.5, 3.4));
+    assert!(format!("{without:?}").contains("code: None"));
+    // The code still goes to the API.
+    assert_eq!(serde_json::to_value(&complete).unwrap()["code"], "0482");
+}
+
+#[tokio::test]
+async fn the_time_limit_starts_after_a_stream_is_read() {
+    use tokio::io::AsyncWriteExt;
+    let server = in_turn(vec![removed()]).await;
+    let (mut writer, reader) = tokio::io::duplex(64);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        writer.write_all(b"slow image").await.unwrap();
+    });
+    client(&server)
+        .upload_vehicle_photo(UploadVehiclePhotoRequest::new(CourierFile::reader(reader)))
+        .timeout(Duration::from_millis(500))
+        .await
+        .unwrap();
+    assert_eq!(server.requests()[0].form()[0].2, b"slow image");
+}

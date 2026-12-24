@@ -110,6 +110,13 @@ pub fn read_contract(sdk: &Path) -> Result<Yaml, String> {
     yaml::parse(&read(&contract_dir(sdk).join(OPENAPI))?)
 }
 
+/// Fields that let somebody finish a stop: `Debug` shows them as `***`.
+const HIDDEN: &[&str] = &["code", "qrText", "dropoffCode"];
+
+fn has_hidden(def: &StructDef) -> bool {
+    def.fields.iter().any(|f| HIDDEN.contains(&f.wire.as_str()))
+}
+
 /// `$defs.Object` of one event's schema.
 fn event_object(sdk: &Path, event: &str) -> Result<Yaml, String> {
     let path = contract_dir(sdk)
@@ -555,6 +562,28 @@ impl<'a> Generator<'a> {
         let _ = writeln!(out, "    }}\n}}\n");
     }
 
+    /// A `Debug` that shows the [`HIDDEN`] fields of a struct as `***`.
+    fn write_debug(&self, out: &mut String, name: &str, def: &StructDef) {
+        let _ = writeln!(out, "impl std::fmt::Debug for {name} {{");
+        let _ = writeln!(
+            out,
+            "    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{"
+        );
+        let _ = writeln!(out, "        f.debug_struct({name:?})");
+        for field in &def.fields {
+            let rust = field_name(&field.wire);
+            let value = if !HIDDEN.contains(&field.wire.as_str()) {
+                format!("&self.{rust}")
+            } else if field.nullable || !field.required {
+                format!("&self.{rust}.as_ref().map(|_| super::Hidden)")
+            } else {
+                "&super::Hidden".to_owned()
+            };
+            let _ = writeln!(out, "            .field({rust:?}, {value})");
+        }
+        let _ = writeln!(out, "            .finish()\n    }}\n}}\n");
+    }
+
     fn write_struct(&self, out: &mut String, name: &str, def: &StructDef) -> Result<(), String> {
         match (def.direction.sent, def.direction.received) {
             (true, true) => Err(format!("{name} is both sent and received")),
@@ -564,9 +593,10 @@ impl<'a> Generator<'a> {
             }
             _ => {
                 out.push_str(&def.docs);
+                let debug = if has_hidden(def) { "" } else { "Debug, " };
                 let _ = writeln!(
                     out,
-                    "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]"
+                    "#[derive({debug}Clone, PartialEq, Serialize, Deserialize)]"
                 );
                 let _ = writeln!(out, "#[non_exhaustive]\npub struct {name} {{");
                 for field in &def.fields {
@@ -591,6 +621,9 @@ impl<'a> Generator<'a> {
                     let _ = writeln!(out, "    pub {rust}: {ty},");
                 }
                 let _ = writeln!(out, "}}\n");
+                if has_hidden(def) {
+                    self.write_debug(out, name, def);
+                }
                 Ok(())
             }
         }
@@ -600,10 +633,11 @@ impl<'a> Generator<'a> {
     /// that a new optional field breaks no caller.
     fn write_request(&self, out: &mut String, name: &str, def: &StructDef) {
         let has_file = def.fields.iter().any(|f| f.ty == "CourierFile");
-        let derives = if has_file {
-            "Debug"
-        } else {
-            "Debug, Clone, PartialEq, Serialize"
+        let derives = match (has_file, has_hidden(def)) {
+            (true, false) => "Debug",
+            (true, true) => "",
+            (false, false) => "Debug, Clone, PartialEq, Serialize",
+            (false, true) => "Clone, PartialEq, Serialize",
         };
         out.push_str(&def.docs);
         let _ = writeln!(
@@ -632,7 +666,11 @@ impl<'a> Generator<'a> {
             };
             let _ = writeln!(out, "    pub {rust}: {ty},");
         }
-        let _ = writeln!(out, "}}\n\nimpl {name} {{");
+        let _ = writeln!(out, "}}\n");
+        if has_hidden(def) {
+            self.write_debug(out, name, def);
+        }
+        let _ = writeln!(out, "impl {name} {{");
 
         let argument = |field: &Field| -> (String, String) {
             let rust = field_name(&field.wire);
