@@ -317,8 +317,8 @@ impl WaysdropError {
     }
 
     /// How long to wait before you send the call again, from `Retry-After` (the client puts it
-    /// in `details.retryAfterSeconds`), else from `details.retryAfterSec`, which is what
-    /// `COLLECTION_LINK_LIMIT` sends. `None` when Waysdrop didn't say. Nothing is sent again
+    /// in `details.retryAfterSeconds`), else from `details.retryAfterSec`, an older
+    /// name that `COLLECTION_LINK_LIMIT` had. `None` when Waysdrop didn't say. Nothing is sent again
     /// for you.
     pub fn retry_after_seconds(&self) -> Option<u64> {
         self.detail("retryAfterSeconds")
