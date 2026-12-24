@@ -13,6 +13,13 @@
 - **Buy at the agreed price.** `StorefrontBagItem::with_price_offer_id` on the items of `orders().quote` and `orders().create`, when the offer's `can_order` is true. It is sold at the agreed price or refused (`PRICE_OFFER_UNAVAILABLE`), never at the full price instead. Quote lines and order items have `price_source` (`LIST`, `OFFER`, `PRICE_OFFER`) and `price_offer_id`.
 - **Webhook `price_offer.updated`**: `StorefrontWebhookPayload::PriceOfferUpdated`. A `match` that lists every payload needs the new arm.
 - New error codes: `PRICE_OFFER_NOT_FOUND`, `PRICE_OFFER_CHANGED`, `PRICE_OFFER_REFUSED`, `PRICE_OFFER_LIMIT`, `PRICE_OFFER_UNAVAILABLE`, `PRICE_OFFER_IN_USE`.
+- **Your orders, without a shopper.** `storefront().orders().list(store_id, params)`: the orders of a store and its branches placed with any of your API keys, newest first. Use `updated_since` to catch up after your server was down.
+- **Sign a shopper out.** `storefront().shoppers().sign_out(store_id, &token)` ends the token at once. A token ends 30 minutes after its last use, at the latest 2 hours after sign-in.
+- **Clearer errors.** `WaysdropError` has `errors()` (each wrong field of a `VALIDATION_FAILED`), `next_step()`, `correlation_id()` and `retry_after_seconds()`. The `Api` variant has the same fields as before: the client also puts the call's id and the wait in `details` (`correlationId`, `retryAfterSeconds`), so `details` can be set where it was `None`.
+- **Every error code.** New `COMMON_ERROR_STATUS` (any `/api/*` call) and `DELIVERY_REQUEST_ERROR_STATUS`. `STOREFRONT_ERROR_STATUS` has every code a quote, an order, a sign-in or a price offer can answer; `PRICING_UNAVAILABLE` is 503 there, and 422 on deliveries and return quotes.
+- `lon()` on a branch's `location`, `kind()` on a quote's offers and progress, and the refund states `DECLINED` and `NEEDS_SUPPORT`.
+- **Deprecated:** `WalletDebitFx::source`. It is still sent; don't use it.
+- Docs: `STORE_NOT_TRADING` does not stop `me`, `sign_out`, order reads, returns or reading price offers.
 
 ## 2.4.0 (API 3.1.0) - 2026-12-23
 

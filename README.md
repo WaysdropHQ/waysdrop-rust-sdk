@@ -49,7 +49,7 @@ async fn main() -> Result<(), waysdrop::WaysdropError> {
 }
 ```
 
-Errors are `WaysdropError`. `Api` carries `message`, `status_code`, `details`, `quota` and `path`; `code()`, `field()` and `reason()` read `details.code`, `details.field` and `details.reason`. `RECIPIENT_PHONE_REQUIRED` stays an `Api` error: read it with `recipient_phone_required()`.
+Errors are `WaysdropError`. `Api` carries `message`, `status_code`, `details`, `quota` and `path`; `code()`, `field()`, `reason()`, `errors()`, `next_step()`, `correlation_id()` and `retry_after_seconds()` read from it (see [When a Partner API call fails](#when-a-partner-api-call-fails)). `RECIPIENT_PHONE_REQUIRED` stays an `Api` error: read it with `recipient_phone_required()`.
 
 ```rust
 use waysdrop::{WaysdropError, MULTI_STOP_ERROR_STATUS};
@@ -68,7 +68,33 @@ match client.create_multi_stop_delivery(&body, &idempotency_key, None).await {
 }
 ```
 
-`MULTI_STOP_ERROR_STATUS` lists the multi-stop codes with their status. New codes can appear: fall back on `status_code`. The Rust client does not read `Retry-After`, so there is no `retry_after` (for `IDEMPOTENCY_REQUEST_IN_PROGRESS`, wait a moment and retry with the same key). `WaysdropError::InvalidInput` is for input refused before any request (a malformed idempotency key, a bad amount or currency).
+`MULTI_STOP_ERROR_STATUS` lists the multi-stop codes with their status. New codes can appear: fall back on `status_code`. `WaysdropError::InvalidInput` is for input refused before any request (a malformed idempotency key, a bad amount or currency).
+
+### When a Partner API call fails
+
+```rust
+if let Err(err) = client.get_account().await {
+    for problem in err.errors() {
+        eprintln!("{}: {}", problem.field, problem.message);
+    }
+    eprintln!("{:?} {err}", err.code());
+    eprintln!("next: {:?}, call id: {:?}", err.next_step(), err.correlation_id());
+}
+```
+
+`COMMON_ERROR_STATUS` has the codes any `/api/*` call can return, `STOREFRONT_ERROR_STATUS` those of the Storefront API and `DELIVERY_REQUEST_ERROR_STATUS` the two only `create_delivery_request` returns. `PRICING_UNAVAILABLE` is 422 on a delivery or a return quote (sending it again does not help) and 503 on the Storefront (try again in a moment): read the status from the error.
+
+| Status | `err.code()` | What to do |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Fix the fields in `err.errors()`. It is empty when no single field is wrong, such as a body that is not JSON: read the message. |
+| 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `err.next_step()` says what to do. |
+| 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
+| 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, and the Storefront's limits | Wait `err.retry_after_seconds()`. Only a `PRICE_OFFER_LIMIT` with `details.limit` `TOO_MANY_LIVE` has none: an open offer must be answered or withdrawn first. |
+| 503 | `MAINTENANCE` | Nothing was done. Send it again after `err.retry_after_seconds()`, with the same idempotency key. |
+| 503 | `SERVICE_BUSY` | The problem is on our side. Keep the key and the shopper token, and try again after `err.retry_after_seconds()`, with the same idempotency key. |
+
+The SDK sends nothing again by itself. `next_step()` is for you and your team: don't show it to shoppers. Log `correlation_id()`, and send it to Waysdrop support when you need help. An answer that is not JSON (a proxy's error page) or a redirect is an `Api` error too, with its status and no code.
 
 ---
 
@@ -239,9 +265,11 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 | `shoppers().send_code(store_id, &body)` | `POST .../shoppers/login-code` | `StorefrontLoginCodeSent` |
 | `shoppers().verify(store_id, &body)` | `POST .../shoppers/verify` | `StorefrontShopperSession` |
 | `shoppers().me(store_id, &token, page)` | `GET .../shoppers/me` | `StorefrontShopper` |
+| `shoppers().sign_out(store_id, &token)` | `POST .../shoppers/sign-out` | `StorefrontSignedOut` |
 | `orders().quote(store_id, &body, Option<&token>)` | `POST .../quote` | `StorefrontBagQuote` |
 | `orders().create(store_id, &body, &token, idempotency_key)` | `POST .../orders` | `StorefrontOrderPlaced` |
 | `orders().get(store_id, order_id, Option<&token>)` | `GET .../orders/{orderId}` | `StorefrontOrder` |
+| `orders().list(store_id, params)` | `GET .../orders` | `StorefrontPage<StorefrontOrderListItem>` |
 | `price_offers().bounds(store_id, &item, &token)` | `GET .../price-offers/bounds` | `StorefrontPriceOfferBounds` |
 | `price_offers().make(store_id, &body, &token, idempotency_key)` | `POST .../price-offers` | `StorefrontPriceOffer` |
 | `price_offers().list(store_id, page, &token)` | `GET .../price-offers` | `StorefrontPage<StorefrontPriceOffer>` |
@@ -251,7 +279,7 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 | `returns().quote(store_id, order_id, &body, &token)` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns().book(store_id, order_id, &body, &token, idempotency_key)` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
 
-A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` on every call except `catalogue().list_stores()` (`err.code() == Some("STORE_NOT_TRADING")`).
+A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`err.code() == Some("STORE_NOT_TRADING")`). These calls still work: `list_stores`, `me`, `sign_out`, `orders().get`, `orders().list`, returns, and reading price offers.
 
 ```rust
 use waysdrop::*;
@@ -314,10 +342,51 @@ match placed {
 }
 ```
 
+**Sign-in.** A shopper token ends 30 minutes after its last use, and at the latest 2 hours after sign-in. It never changes. On staging the code is always `000000`. When the shopper signs out of your site, end the token:
+
+```rust
+match sf.shoppers().sign_out(store, token).await {
+    Ok(_) => {}
+    // It had ended already.
+    Err(e) if e.code() == Some("SHOPPER_TOKEN_INVALID") => {}
+    // Anything else: the token may still work, so send the sign-out again.
+    Err(e) => return Err(e),
+}
+```
+
+**Orders you missed.** Webhooks tell you when an order changes. If your server was down, ask for what changed since your last good read:
+
+```rust
+use std::time::Duration;
+
+// A minute back, so nothing is missed. Keep the same value on every page.
+let since = last_read_at - Duration::from_secs(60);
+let mut params = ListStorefrontOrdersParams {
+    updated_since: Some(since.into()), // a SystemTime, or ISO 8601 text with a zone
+    limit: Some(50),
+    cursor: None,
+};
+loop {
+    let page = sf.orders().list(store, Some(&params)).await?;
+    for order in &page.items {
+        // An order can come twice: save by order id.
+        save(&order.summary.order_id, order);
+    }
+    params.cursor = page.page.next_cursor;
+    if params.cursor.is_none() {
+        break;
+    }
+}
+```
+
+It lists the orders of the store and its branches placed with any of your account's API keys, newest first, with nothing about the shopper.
+
+**Match the payment.** The shopper comes back to your `return_url` with `?ref=<payment reference>`, and each order of `orders().list` carries its `payment_reference` and `checkout_id`. Coming back is not proof of payment: read the order.
+
 - **One thing per request shape:** a stock row is built with `StorefrontStockRow::by_sku`, `by_variant_id` or `by_product_id` (exactly one identifier); a bag item is `StorefrontBagItem::variant` (with an optional `with_product_id`) or `::product`; a delivery is `StorefrontDelivery::Now` (no date or slot), `::Scheduled` (needs `date` and `slot`) or `::Pickup` (`branch_id` and `notes` only); a sign-in contact is `StorefrontContact::Phone` or `::Email`. Invalid combinations cannot be written.
 - **Open enums:** what the server sends back (`status`, `stock_state`, error codes, ...) is a `String`, so a value the SDK does not know yet never fails a decode. Request enums (`StorefrontReturnReason`, `StorefrontDeliverySpeed`, `StorefrontSyncStatus`) are closed.
 - **Row results are not errors:** `stock().set()` and `catalogue().sync_products()` answer 200 even when rows fail; read each row's `status` and `error`.
-- **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.code()` reads it. `WaysdropError::Api` has no `Retry-After` field in this SDK: on a 429 (`LOGIN_RATE_LIMITED`, `QUOTE_RATE_LIMITED`, `PROMO_RATE_LIMITED`) back off yourself.
+- **Errors:** `STOREFRONT_ERROR_STATUS` maps each `details.code` to its HTTP status; `err.code()` reads it. On a 429 (such as `LOGIN_RATE_LIMITED` or `QUOTE_RATE_LIMITED`) wait `err.retry_after_seconds()`. See [When a Partner API call fails](#when-a-partner-api-call-fails).
 - **Webhooks (v2):** `STOREFRONT_WEBHOOK_EVENT_TYPES` (`product.updated`, `product.deleted`, `inventory.updated`, `offer.updated`, `store.updated`, `price_offer.updated`). After you verify the signature of the raw body, `parse_storefront_webhook_event(raw)` decodes the typed `StorefrontWebhookEvent` (match on `payload`), and `is_storefront_webhook_event(&value, Some("inventory.updated"))` checks the type of an already decoded event (a type check only). An `inventory.updated` id is `<branchId>:<item id>`, not a UUID. On `store.updated`, read every list in `reload` again.
 
 ### Wallet & payments
@@ -369,6 +438,8 @@ An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webho
 Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `v1` is lowercase hex `HMAC-SHA256(key = your endpoint secret "whsec_…", message = t + "." + rawBody)`. The timestamp is inside the MAC, so a captured request cannot be replayed once it is older than the tolerance (default 300 s either way: `VerifyWebhookV2Options { tolerance_seconds, now }`; `now` is unix **seconds**, for tests).
 
 **Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `&[current, previous]`. Empty entries are skipped.
+
+On `order.*` and `payment.*`, `total` and the other amounts are in US dollars. What the shopper pays is in `charge`, in their currency. An `order.*` object also has `checkoutId` and `paymentReference`.
 
 `WebhookSignatureError.reason` is a `WebhookSignatureErrorReason`, in the order the checks run: `MissingHeader`, `NoSecrets`, `MalformedHeader`, `TimestampOutOfTolerance`, `SignatureMismatch`, `InvalidJson` (only from `construct_webhook_event_v2`); `reason.as_str()` gives `MISSING_HEADER` and so on. Messages never include the body, the header or a secret. Every secret is compared with every signature in constant time.
 

@@ -3,6 +3,7 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use serde::de::DeserializeOwned;
+use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::Client as HttpClient;
 use crate::error::{infer_base_url, validate_api_key, WaysdropError};
 use crate::storefront::seg;
@@ -422,10 +423,12 @@ impl WaysdropClient {
 
         let resp = req.send().await?;
         let status = resp.status().as_u16();
+        let call = CallInfo::of(resp.headers());
         if resp.status().is_redirection() {
             return Err(answer_error(
                 status,
                 "is a redirect. It is not followed, because your key would go along",
+                call,
             ));
         }
         if status == 204 {
@@ -440,7 +443,7 @@ impl WaysdropClient {
             match serde_json::from_slice::<Value>(&bytes) {
                 Ok(value) if status < 400 || value.is_object() => value,
                 // Its text is not repeated: we don't know who wrote it.
-                _ => return Err(answer_error(status, "is not from the Waysdrop API")),
+                _ => return Err(answer_error(status, "is not from the Waysdrop API", call)),
             }
         };
 
@@ -456,7 +459,7 @@ impl WaysdropClient {
                     .get("statusCode")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(status as u64) as u16,
-                details: parsed.get("details").cloned(),
+                details: call.with_body(&parsed).add_to(parsed.get("details").cloned()),
                 quota: parsed.get("quota").cloned(),
                 path: parsed
                     .get("path")
@@ -497,12 +500,69 @@ impl WaysdropClient {
     }
 }
 
-/// An answer the SDK cannot use. It says the status, and nothing the answer itself says.
-fn answer_error(status: u16, why: &str) -> WaysdropError {
+/// What identifies a call that did not work, and how long to wait.
+struct CallInfo {
+    correlation_id: Option<String>,
+    retry_after_seconds: Option<u64>,
+}
+
+impl CallInfo {
+    fn of(headers: &HeaderMap) -> Self {
+        Self {
+            correlation_id: headers
+                .get("X-Correlation-Id")
+                .and_then(|v| v.to_str().ok())
+                .map(String::from),
+            retry_after_seconds: retry_after_header(headers.get(RETRY_AFTER)),
+        }
+    }
+
+    /// The body's own `correlationId` wins over the header's.
+    fn with_body(mut self, body: &Value) -> Self {
+        if let Some(id) = body.get("correlationId").and_then(Value::as_str) {
+            self.correlation_id = Some(id.to_string());
+        }
+        self
+    }
+
+    /// Kept in `details`, so that `WaysdropError::Api` keeps the fields it has always had.
+    /// `details` that is not an object is left as it came.
+    fn add_to(self, details: Option<Value>) -> Option<Value> {
+        if self.correlation_id.is_none() && self.retry_after_seconds.is_none() {
+            return details;
+        }
+        let mut map = match details {
+            None | Some(Value::Null) => serde_json::Map::new(),
+            Some(Value::Object(map)) => map,
+            other => return other,
+        };
+        if let Some(id) = self.correlation_id {
+            map.insert("correlationId".into(), id.into());
+        }
+        if let Some(seconds) = self.retry_after_seconds {
+            map.insert("retryAfterSeconds".into(), seconds.into());
+        }
+        Some(Value::Object(map))
+    }
+}
+
+/// Seconds of a delta-seconds `Retry-After` (HTTP dates are ignored).
+pub(crate) fn retry_after_header(value: Option<&reqwest::header::HeaderValue>) -> Option<u64> {
+    let text = value?.to_str().ok()?.trim();
+    let digits = (1..=6).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    if digits {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// An answer the SDK cannot use. It says the status, and nothing the answer's body says.
+fn answer_error(status: u16, why: &str, call: CallInfo) -> WaysdropError {
     WaysdropError::Api {
         message: format!("the answer (status {status}) {why}"),
         status_code: status,
-        details: None,
+        details: call.add_to(None),
         quota: None,
         path: None,
     }

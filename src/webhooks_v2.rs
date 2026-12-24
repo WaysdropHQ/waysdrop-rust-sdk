@@ -240,6 +240,9 @@ pub struct WebhookAccount {
 /// `id`; drop an event whose `sequence` is lower than one already applied for the same
 /// `data.object.object` + `data.object.id`.
 ///
+/// On `order.*` and `payment.*`, `total` and the other amounts are in US dollars; what the
+/// shopper pays is in `charge`, in their currency.
+///
 /// The shape is not checked beyond JSON: a field the body lacks keeps its default (the spec's
 /// vectors sign `{"id":"evt_1","type":"ping"}`). A field of the wrong JSON type is `InvalidJson`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
