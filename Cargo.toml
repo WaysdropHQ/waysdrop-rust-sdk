@@ -6,7 +6,7 @@ description = "Official Waysdrop Partner API SDK for Rust"
 license = "MIT"
 readme = "README.md"
 # The contract copy and the tests that read it stay in the repository.
-exclude = ["/contract", "/tests/courier_*.rs", "/tests/client_safety.rs", "/tests/support"]
+exclude = ["/contract", "/tests/courier_*.rs", "/tests/client_safety.rs", "/tests/storefront_catch_up.rs", "/tests/support"]
 
 [dependencies]
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }

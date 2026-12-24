@@ -22,7 +22,8 @@ use crate::multi_stop::{AddressPinSource, MoneyWire};
 
 // ---------------------------------------------------------------- shopper token
 
-/// A shopper's session token (from [`StorefrontShopperSession`]). Keep it on your server: it
+/// A shopper's session token (from [`StorefrontShopperSession`]). It ends 30 minutes after its
+/// last use, at the latest 2 hours after sign-in, and never changes. Keep it on your server: it
 /// travels as the `X-Shopper-Token` header, never in a URL. It is never empty, and `Debug`
 /// prints `ShopperToken(***)`, so a log line cannot leak it. There is no `Display` and no
 /// `Serialize`: read it with [`ShopperToken::expose`] where you must store it.
@@ -131,7 +132,8 @@ pub type StorefrontPodBlock = String;
 /// `MISCONFIGURED`, `ONE_PLATFORM_CODE`, `ONE_STORE_CODE_PER_STORE`, `USED_UP`, `OWN_STORE`,
 /// `STORE_FUNDED_ONLY`, `NOT_APPLIED`.
 pub type StorefrontCodeRefusal = String;
-/// `AWAITING_STORE`, `DISPUTED`, `DUE`, `REFUNDED`.
+/// `AWAITING_STORE`, `DISPUTED`, `DUE` (on its way), `REFUNDED`, `DECLINED` (no refund),
+/// `NEEDS_SUPPORT` (Waysdrop support is finishing it by hand, so it is not a "no").
 pub type StorefrontRefundStatus = String;
 /// `PRIORITY`, `STANDARD`, `SCHEDULED`.
 pub type StorefrontSpeed = String;
@@ -170,8 +172,11 @@ pub struct StorefrontOpeningDay {
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontHours {
     pub open_now: Option<bool>,
+    /// False while suspended, switched off or "Unavailable", and during a planned holiday.
     pub taking_orders: bool,
     pub opens_at: Option<String>,
+    /// During a holiday the store planned: when it opens again.
+    pub closed_until: Option<String>,
     pub timezone: String,
     pub opening_hours: Vec<StorefrontOpeningDay>,
 }
@@ -226,6 +231,13 @@ pub struct StorefrontBranchAddress {
 pub struct StorefrontLatLng {
     pub lat: f64,
     pub lng: f64,
+}
+
+impl StorefrontLatLng {
+    /// The longitude, under the name the rest of the API uses. The same value as `lng`.
+    pub fn lon(&self) -> f64 {
+        self.lng
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -376,6 +388,12 @@ pub struct ListStorefrontOffersParams {
 pub struct StorefrontBranchStock {
     pub product_id: Option<String>,
     pub variant_id: Option<String>,
+    /// This branch's own id for the product. To sell from this branch, quote and order with
+    /// `branch_variant_id`, or with this one when that is `None`. The store's own ids sell
+    /// from the main store.
+    pub branch_product_id: Option<String>,
+    /// This branch's own variant id; `None` for a product without variants.
+    pub branch_variant_id: Option<String>,
     pub sku: Option<String>,
     pub available: Option<i64>,
     pub stock_state: StorefrontStockState,
@@ -833,6 +851,10 @@ pub struct StorefrontShipmentOpening {
     pub is_open_now: Option<bool>,
     pub opens_at: Option<String>,
     pub opens_label: Option<String>,
+    /// During a planned holiday, when the seller is back. It takes no orders until then.
+    pub closed_until: Option<String>,
+    /// The same in the seller's time, ready to show.
+    pub closed_until_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -879,6 +901,13 @@ pub struct StorefrontAppliedOffer {
     pub saving: MoneyWire,
 }
 
+impl StorefrontAppliedOffer {
+    /// How it works, as `kind` in the list of offers. The same value as `mechanic`.
+    pub fn kind(&self) -> &str {
+        &self.mechanic
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontRefusedCode {
@@ -896,6 +925,13 @@ pub struct StorefrontOfferProgress {
     pub more_units: Option<u32>,
     pub more_amount: Option<MoneyWire>,
     pub progress_bps: u32,
+}
+
+impl StorefrontOfferProgress {
+    /// How it works, as `kind` in the list of offers. The same value as `mechanic`.
+    pub fn kind(&self) -> &str {
+        &self.mechanic
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -965,7 +1001,8 @@ pub struct StorefrontLoginCodeSent {
     pub expires_in_seconds: u32,
 }
 
-/// `POST .../shoppers/verify`: the same contact, the `loginId` and the 6-digit code.
+/// `POST .../shoppers/verify`: the same contact, the `loginId` and the 6-digit code. On staging
+/// the code is always `000000`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontVerifyRequest {
@@ -980,7 +1017,11 @@ pub struct StorefrontVerifyRequest {
 pub struct StorefrontShopperSession {
     /// Pass it by reference to the calls that take a shopper.
     pub shopper_token: ShopperToken,
+    /// When the token ends if it is not used again: 30 minutes after its last use. Every call
+    /// with the token moves it, never past `session_ends_at`.
     pub expires_at: String,
+    /// When it ends however much it is used: 2 hours after sign-in.
+    pub session_ends_at: Option<String>,
     pub can_order: bool,
 }
 
@@ -999,6 +1040,10 @@ pub struct StorefrontOrderSummary {
     pub total: MoneyWire,
     /// `PENDING`, `PAID`, `PAY_ON_DELIVERY`, `NOT_PAID`, `REFUNDING`, `REFUNDED` (open).
     pub payment: String,
+    /// Orders paid together share it, and the webhooks carry it. `None` on an old order.
+    pub checkout_id: Option<String>,
+    /// The `ref` your return page gets. Orders paid together share it. `None` on an old order.
+    pub payment_reference: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1014,7 +1059,69 @@ pub struct StorefrontShopper {
     pub phone: Option<String>,
     pub email: Option<String>,
     pub can_order: bool,
+    /// When the shopper token ends if it is not used again, as this call left it.
+    pub expires_at: Option<String>,
+    /// When it ends however much it is used: 2 hours after sign-in.
+    pub session_ends_at: Option<String>,
     pub orders: StorefrontShopperOrders,
+}
+
+// ---------------------------------------------------------------- sign-out, order list
+
+/// The answer of `shoppers().sign_out`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct StorefrontSignedOut {
+    pub signed_out: bool,
+}
+
+/// From when `orders().list` returns changes: a time, or ISO 8601 text with a zone.
+/// `SystemTime`, `String` and `&str` convert with `.into()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorefrontUpdatedSince {
+    /// Sent as ISO 8601 UTC with a `Z`.
+    At(std::time::SystemTime),
+    /// Sent as given.
+    Text(String),
+}
+
+impl From<std::time::SystemTime> for StorefrontUpdatedSince {
+    fn from(time: std::time::SystemTime) -> Self {
+        Self::At(time)
+    }
+}
+
+impl From<String> for StorefrontUpdatedSince {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<&str> for StorefrontUpdatedSince {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_string())
+    }
+}
+
+/// Query of `GET .../orders`. Unset fields are left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListStorefrontOrdersParams {
+    /// Only orders changed at or after this time. Keep it the same on every page.
+    pub updated_since: Option<StorefrontUpdatedSince>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+/// One order of `orders().list`. It says nothing about the shopper.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct StorefrontOrderListItem {
+    #[serde(flatten)]
+    pub summary: StorefrontOrderSummary,
+    /// The last change to the order, its delivery or its refund: what `updated_since` asks.
+    pub updated_at: String,
 }
 
 // ---------------------------------------------------------------- orders
@@ -1032,6 +1139,8 @@ pub struct StorefrontCreateOrderRequest {
     pub currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pay_on_delivery: Option<bool>,
+    /// Where the shopper comes back after paying, as `?ref=<payment reference>`. Coming back is
+    /// not proof of payment: read the order.
     pub return_url: String,
     pub cancel_url: String,
 }
@@ -1050,6 +1159,10 @@ pub struct StorefrontPlacedOrder {
 #[serde(rename_all = "camelCase")]
 pub struct StorefrontOrderPlaced {
     pub orders: Vec<StorefrontPlacedOrder>,
+    /// The payment these orders share. Save it: orders and webhooks carry it too.
+    pub checkout_id: Option<String>,
+    /// The `ref` your return page gets. Save it to match the shopper who comes back.
+    pub payment_reference: Option<String>,
     pub total: MoneyWire,
     pub due_now: MoneyWire,
     pub due_on_delivery: MoneyWire,

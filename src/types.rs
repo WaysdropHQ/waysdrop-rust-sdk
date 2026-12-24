@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
-use crate::multi_stop::{DeliveryEngine, DeliveryListItem, DeliveryStop, DropOutcome};
+use crate::multi_stop::{DeliveryEngine, DeliveryListItem, DeliveryStop, DropOutcome, MoneyWire};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayMoneyLocal {
@@ -243,11 +243,84 @@ pub struct CreateDeliveryResponse {
     pub authorization_url: Option<String>,
     #[serde(default, rename = "checkout_url")]
     pub checkout_url: Option<String>,
+    /// `V2`. This and the next two are `None` when `externalReference` matched an older
+    /// delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// Your part of the payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment: Option<DeliveryRequestPayment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<DeliveryRequestQuote>,
+}
+
+/// Your part of the payment of a delivery you created. A retry with the same idempotency key
+/// can leave out every field but `status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct DeliveryRequestPayment {
+    /// `PAID` (also when you owe nothing) or `PENDING`: the checkout is not paid yet (open).
+    pub status: String,
+    /// How the delivery was paid: `WALLET` or `CHECKOUT` (open). A retry leaves it out when
+    /// you owed nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// `MERCHANT` (open), when money was taken from a wallet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_channel: Option<String>,
+    /// As in the `payment.*` webhooks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// Your part of the delivery fee; 0 when the recipient pays it all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<MoneyWire>,
+    /// What was taken from each wallet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debits: Option<Vec<DeliveryRequestDebit>>,
+    /// With `payPackageValue`: the package value taken with the fee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_value: Option<DeliveryRequestPackageValue>,
+}
+
+/// What was taken from one wallet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeliveryRequestDebit {
+    /// What left that wallet, in its own currency.
+    pub amount: MoneyWire,
+    /// The part of the charge it paid, in the delivery's currency.
+    pub covers: MoneyWire,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeliveryRequestPackageValue {
+    pub amount: MoneyWire,
+    pub debits: Vec<DeliveryRequestDebit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeliveryRequestQuote {
+    /// The whole delivery fee, whoever pays it, in the delivery's currency.
+    pub total: Option<MoneyWire>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CancelDeliveryResponse {
     pub delivery: HashMap<String, String>,
+}
+
+/// The answer of `resend_collection_link`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ResendCollectionLinkResponse {
+    /// Where the new link went: `SMS`, `WHATSAPP`, `EMAIL`. Ignore a channel you don't know.
+    pub sent_to: Vec<String>,
+    /// When the new link stops working (ISO 8601).
+    pub expires_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use super::list::CourierList;
 use super::{CourierError, CourierErrorCode, CourierErrorDetails, CourierFailure, CourierFile};
-use crate::client::is_valid_idempotency_key;
+use crate::client::{is_valid_idempotency_key, retry_after_header};
 
 /// The longest we wait between two tries. A longer `Retry-After` is yours to plan.
 const MAX_WAIT_SECONDS: f64 = 60.0;
@@ -317,17 +317,6 @@ fn retry_wait(failure: &CourierFailure, retries_done: u32, jitter: f64) -> Optio
     Some(Duration::from_secs_f64(
         doubled.min(MAX_WAIT_SECONDS) + jitter,
     ))
-}
-
-/// Seconds of a delta-seconds `Retry-After` (HTTP dates are ignored).
-fn retry_after_header(value: Option<&HeaderValue>) -> Option<u64> {
-    let text = value?.to_str().ok()?.trim();
-    let digits = (1..=6).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
-    if digits {
-        text.parse().ok()
-    } else {
-        None
-    }
 }
 
 /// `ConnectionRefused` and the like. Nothing else of the cause, which may hold the request.

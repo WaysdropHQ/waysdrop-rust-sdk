@@ -38,11 +38,11 @@ impl<'a> Storefront<'a> {
     pub fn stock(&self) -> StorefrontStock<'a> {
         StorefrontStock { client: self.client }
     }
-    /// Sign a shopper in with a one-time code.
+    /// Sign a shopper in with a one-time code, and out again.
     pub fn shoppers(&self) -> StorefrontShoppers<'a> {
         StorefrontShoppers { client: self.client }
     }
-    /// Quote a bag, place an order, read an order.
+    /// Quote a bag, place an order, read and list orders.
     pub fn orders(&self) -> StorefrontOrders<'a> {
         StorefrontOrders { client: self.client }
     }
@@ -141,7 +141,9 @@ impl WaysdropClient {
 // ---------------------------------------------------------------- catalogue
 
 /// Stores, branches, products, offers and product sync. A store that is suspended, inactive or
-/// switched off answers 403 `STORE_NOT_TRADING` on every call here except `list_stores`.
+/// switched off answers 403 `STORE_NOT_TRADING` on every call here except `list_stores`. (It
+/// also leaves `me`, `sign_out`, `orders().get`, `orders().list`, returns and reading price
+/// offers open.)
 #[derive(Clone, Copy)]
 pub struct StorefrontCatalogue<'a> {
     client: &'a WaysdropClient,
@@ -266,7 +268,10 @@ pub struct StorefrontStock<'a> {
 }
 
 impl StorefrontStock<'_> {
-    /// `GET .../branches/{branchId}/stock`. Pass the store's own id as `branch_id` for the main store.
+    /// `GET .../branches/{branchId}/stock`. Pass the store's own id as `branch_id` for the main
+    /// store. To sell from a branch, quote and order with the row's branch ids: its
+    /// `branchVariantId`, or its `branchProductId` when that is null. The store's own ids sell
+    /// from the main store.
     pub async fn list(
         &self,
         store_id: &str,
@@ -297,7 +302,8 @@ impl StorefrontStock<'_> {
 // ---------------------------------------------------------------- shoppers
 
 /// Sign a shopper in with a one-time code. Keep the shopper token on your server and pass it
-/// per call (sent as `X-Shopper-Token`, never in the URL).
+/// per call (sent as `X-Shopper-Token`, never in the URL). The token ends 30 minutes after its
+/// last use, at the latest 2 hours after sign-in. It never changes.
 #[derive(Clone, Copy)]
 pub struct StorefrontShoppers<'a> {
     client: &'a WaysdropClient,
@@ -355,11 +361,31 @@ impl StorefrontShoppers<'_> {
             )
             .await
     }
+
+    /// `POST .../shoppers/sign-out`: end this shopper token at once. The shopper's other
+    /// sign-ins stay. `SHOPPER_TOKEN_INVALID` means it had ended already: treat it as signed
+    /// out. After any other failure the token may still work: send the sign-out again.
+    pub async fn sign_out(
+        &self,
+        store_id: &str,
+        shopper_token: &ShopperToken,
+    ) -> Result<StorefrontSignedOut, WaysdropError> {
+        self.client
+            .storefront_call(
+                "POST",
+                store_path(store_id, "/shoppers/sign-out"),
+                None,
+                Query::new(),
+                &[(SHOPPER_TOKEN_HEADER, shopper_token.expose())],
+            )
+            .await
+    }
 }
 
 // ---------------------------------------------------------------- orders
 
-/// Quote a bag, place an order, read an order. 403 `STORE_NOT_TRADING` when the store cannot trade.
+/// Quote a bag, place an order, read and list orders. When the store cannot trade, `quote` and
+/// `create` answer 403 `STORE_NOT_TRADING`; `get` and `list` still work.
 #[derive(Clone, Copy)]
 pub struct StorefrontOrders<'a> {
     client: &'a WaysdropClient,
@@ -399,6 +425,30 @@ impl StorefrontOrders<'_> {
                 Query::new(),
                 &[(SHOPPER_TOKEN_HEADER, shopper_token.expose()), key],
             )
+            .await
+    }
+
+    /// `GET .../orders`: the orders of this store and its branches placed with any of your
+    /// account's API keys, newest first. No shopper token. To catch up after your server was
+    /// down, set `updated_since` a minute before your last good read, keep it the same on every
+    /// page, and expect an order to come twice.
+    pub async fn list(
+        &self,
+        store_id: &str,
+        params: Option<&ListStorefrontOrdersParams>,
+    ) -> Result<StorefrontPage<StorefrontOrderListItem>, WaysdropError> {
+        let mut query = Query::new();
+        if let Some(p) = params {
+            let since = p.updated_since.as_ref().map(|since| match since {
+                StorefrontUpdatedSince::At(time) => iso_utc(*time),
+                StorefrontUpdatedSince::Text(text) => text.clone(),
+            });
+            push(&mut query, "updatedSince", since);
+            push(&mut query, "limit", p.limit);
+            push(&mut query, "cursor", p.cursor.as_deref());
+        }
+        self.client
+            .storefront_call("GET", store_path(store_id, "/orders"), None, query, &[])
             .await
     }
 

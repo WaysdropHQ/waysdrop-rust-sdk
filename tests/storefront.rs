@@ -483,6 +483,32 @@ async fn orders_create_sends_both_headers_and_the_body() {
 }
 
 #[test]
+fn the_second_names_and_new_refund_states_decode() {
+    let place: waysdrop::StorefrontLatLng =
+        serde_json::from_value(json!({"lat": 6.5, "lon": 3.3, "lng": 3.3})).unwrap();
+    assert_eq!(place.lon(), 3.3);
+    let offer: waysdrop::StorefrontAppliedOffer = serde_json::from_value(json!({
+        "id": null, "name": null, "code": null, "kind": "BXGY", "mechanic": "BXGY", "saving": money("100")
+    }))
+    .unwrap();
+    assert_eq!(offer.kind(), "BXGY");
+    let progress: waysdrop::StorefrontOfferProgress = serde_json::from_value(json!({
+        "offerId": "f1", "kind": "GIFT", "mechanic": "GIFT", "text": "Add one",
+        "moreUnits": 1, "moreAmount": null, "progressBps": 5000
+    }))
+    .unwrap();
+    assert_eq!(progress.kind(), "GIFT");
+    for status in ["DECLINED", "NEEDS_SUPPORT"] {
+        let refund: waysdrop::StorefrontRefund = serde_json::from_value(json!({
+            "status": status, "receivedAt": "x", "storeDecideBy": "x",
+            "storeConfirmedAt": null, "amounts": null, "settledAt": null
+        }))
+        .unwrap();
+        assert_eq!(refund.status, status);
+    }
+}
+
+#[test]
 fn request_shapes_cannot_name_two_things() {
     // A variant line with a product; a product line alone; a scheduled delivery with date and slot.
     assert_eq!(
@@ -536,7 +562,7 @@ async fn returns_status_quote_and_book_paths() {
     assert!(seen.iter().all(|s| s.header("x-shopper-token") == Some("shopper-token-example")));
 }
 
-// 12. Errors: details.code, extras (details.total). Retry-After is not surfaced by this SDK's error type.
+// 12. Errors: details.code, extras (details.total) and Retry-After.
 #[tokio::test]
 async fn errors_carry_the_code_and_extras() {
     let (base, _log) = stub(
@@ -573,19 +599,22 @@ async fn errors_carry_the_code_and_extras() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), Some("LOGIN_RATE_LIMITED"));
+    assert_eq!(err.retry_after_seconds(), Some(60));
+    assert_eq!(err.correlation_id(), Some("corr-1"));
     assert!(matches!(err, WaysdropError::Api { status_code: 429, .. }));
 }
 
 // 13. STOREFRONT_ERROR_STATUS agrees with the multi-stop map on shared codes.
 #[test]
 fn storefront_error_status_agrees_with_multi_stop() {
-    assert_eq!(STOREFRONT_ERROR_STATUS.len(), 45);
+    assert_eq!(STOREFRONT_ERROR_STATUS.len(), 71);
     let multi: HashMap<&str, u16> = MULTI_STOP_ERROR_STATUS.iter().copied().collect();
     let mut seen = std::collections::HashSet::new();
     for (code, status) in STOREFRONT_ERROR_STATUS {
         assert!(seen.insert(*code), "{code} is listed twice");
         assert!((400..600).contains(status), "{code}");
-        if let Some(m) = multi.get(code) {
+        // 422 on deliveries, 503 on the Storefront.
+        if let Some(m) = multi.get(code).filter(|_| *code != "PRICING_UNAVAILABLE") {
             assert_eq!(m, status, "{code}");
         }
     }

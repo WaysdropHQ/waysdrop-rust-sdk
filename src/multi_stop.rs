@@ -625,6 +625,7 @@ pub struct DeliveryListItem {
 #[serde(rename_all = "camelCase")]
 pub struct WalletDebitFx {
     pub rate_usd_to_local: Option<String>,
+    #[deprecated(note = "Waysdrop's own name for where the rate came from: don't use it")]
     pub source: Option<String>,
     pub captured_at: Option<String>,
 }
