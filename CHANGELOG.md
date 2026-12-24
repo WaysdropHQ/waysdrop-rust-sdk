@@ -1,6 +1,8 @@
 # Changelog
 
-## 2.5.0 (API 3.1.0) - unreleased
+## 2.5.0 (API 3.1.0) - 2026-12-24
+
+2.4.0 was not published on its own; its changes are in 2.5.0.
 
 - **Some structs got new fields.** If your code only reads them, nothing changes. If it builds one by hand (in a test or a mock), add the new fields; if it takes one apart field by field, add `..`. They are `StorefrontHours` (inside `StorefrontStore` and `StorefrontBranch`), `StorefrontProduct`, `StorefrontBranchStock`, `StorefrontShipmentOpening`, `StorefrontBagLine`, `StorefrontLineIssue`, `StorefrontShopperSession`, `StorefrontShopper`, `StorefrontOrderSummary`, `StorefrontOrderItem`, `StorefrontOrderPlaced` and `CreateDeliveryResponse`.
 - **Send the pickup link again.** `resend_collection_link(delivery_id)` sends the pickup contact a new link to confirm the courier's code. Its codes are in `COLLECTION_LINK_ERROR_STATUS`.
