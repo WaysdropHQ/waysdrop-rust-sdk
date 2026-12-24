@@ -31,12 +31,20 @@ use crate::multi_stop::{AddressPinSource, MoneyWire};
 pub struct ShopperToken(String);
 
 impl ShopperToken {
-    /// Fails with [`WaysdropError::InvalidInput`] for an empty token, before any request.
+    /// Fails with [`WaysdropError::InvalidInput`] for an empty token, or one with a space, a
+    /// line break or another character that can't be in it, before any request.
     pub fn new(token: impl Into<String>) -> Result<Self, WaysdropError> {
         let token = token.into();
         if token.is_empty() {
             return Err(WaysdropError::InvalidInput(
                 "shopperToken is required: sign the shopper in first".into(),
+            ));
+        }
+        if !crate::client::is_plain_secret(&token) {
+            // Not repeated: it is a secret.
+            return Err(WaysdropError::InvalidInput(
+                "shopperToken has a space, line break or other character that can't be in it"
+                    .into(),
             ));
         }
         Ok(Self(token))

@@ -1,0 +1,21 @@
+{
+  "id": "evt_0193b2f4-1c2d-7a3b-9c4d-5e6f7a8b9d03",
+  "type": "job.assigned",
+  "apiVersion": "2026-11-25",
+  "createdAt": "2026-12-24T09:02:00.000Z",
+  "livemode": true,
+  "account": {
+    "id": "0193b2f4-0000-7000-8000-0000000acc02"
+  },
+  "sequence": 3,
+  "data": {
+    "object": {
+      "object": "job",
+      "id": "0193b2f4-0000-7000-8000-00000000d001",
+      "status": "PACKAGE_ASSIGNED",
+      "riderId": "0193b2f4-0000-7000-8000-00000000a101",
+      "previousRiderId": null,
+      "updatedAt": "2026-12-24T09:02:00.000Z"
+    }
+  }
+}

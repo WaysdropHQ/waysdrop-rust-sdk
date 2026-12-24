@@ -1,0 +1,23 @@
+{
+  "id": "evt_0193b2f4-1c2d-7a3b-9c4d-5e6f7a8b9d09",
+  "type": "vehicle.updated",
+  "apiVersion": "2026-11-25",
+  "createdAt": "2026-12-24T09:00:00.000Z",
+  "livemode": true,
+  "account": {
+    "id": "0193b2f4-0000-7000-8000-0000000acc02"
+  },
+  "sequence": 9,
+  "data": {
+    "object": {
+      "object": "vehicle",
+      "id": "0193b2f4-0000-7000-8000-00000000b201",
+      "typeId": "0193b2f4-0000-7000-8000-00000000b001",
+      "status": "AVAILABLE",
+      "approval": "VERIFIED",
+      "riderId": "0193b2f4-0000-7000-8000-00000000a101",
+      "removed": false,
+      "updatedAt": "2026-12-24T09:00:00.000Z"
+    }
+  }
+}

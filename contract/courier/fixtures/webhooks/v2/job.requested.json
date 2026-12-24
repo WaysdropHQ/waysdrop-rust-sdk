@@ -1,0 +1,26 @@
+{
+  "id": "evt_0193b2f4-1c2d-7a3b-9c4d-5e6f7a8b9d01",
+  "type": "job.requested",
+  "apiVersion": "2026-11-25",
+  "createdAt": "2026-12-24T09:00:00.000Z",
+  "livemode": true,
+  "account": {
+    "id": "0193b2f4-0000-7000-8000-0000000acc02"
+  },
+  "sequence": 1,
+  "data": {
+    "object": {
+      "object": "job",
+      "id": "0193b2f4-0000-7000-8000-00000000d001",
+      "status": "ASSIGNING",
+      "offers": [
+        {
+          "riderId": "0193b2f4-0000-7000-8000-00000000a101",
+          "expiresAt": "2026-12-24T09:05:00.000Z"
+        }
+      ],
+      "expiresAt": "2026-12-24T09:05:00.000Z",
+      "updatedAt": "2026-12-24T09:00:00.000Z"
+    }
+  }
+}

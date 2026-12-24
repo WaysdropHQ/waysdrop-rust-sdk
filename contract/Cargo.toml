@@ -1,0 +1,14 @@
+# The maker of src/courier/contract.rs. Not part of the published crate.
+[package]
+name = "waysdrop-courier-contract"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "waysdrop-courier-contract"
+path = "generate.rs"
+
+[dependencies]
+
+[workspace]

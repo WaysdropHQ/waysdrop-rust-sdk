@@ -1,10 +1,11 @@
 use std::time::Duration;
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use serde::de::DeserializeOwned;
 use reqwest::Client as HttpClient;
 use crate::error::{infer_base_url, validate_api_key, WaysdropError};
+use crate::storefront::seg;
 use crate::multi_stop::{
     CreateMultiStopDelivery, DeliveryStopsRequest, MultiStopDeliveryResult, MultiStopQuote,
 };
@@ -47,13 +48,22 @@ impl WaysdropClient {
     pub fn new(opts: WaysdropClientOptions) -> Result<Self, WaysdropError> {
         validate_api_key(&opts.api_key)?;
         let timeout = opts.timeout.unwrap_or(Duration::from_secs(30));
-        let http = HttpClient::builder().timeout(timeout).build()?;
+        // A redirect that is followed would carry the `api-key` header to another address.
+        let http = HttpClient::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        let base_url = opts
+            .base_url
+            .unwrap_or_else(|| infer_base_url(&opts.api_key).to_string());
+        if !is_base_address(&base_url) {
+            // Not repeated: an address can hold a password.
+            return Err(WaysdropError::InvalidInput(
+                "base_url must be a full address, such as https://api.waysdrop.com".into(),
+            ));
+        }
         Ok(Self {
-            base_url: opts
-                .base_url
-                .unwrap_or_else(|| infer_base_url(&opts.api_key).to_string())
-                .trim_end_matches('/')
-                .to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
             api_key: opts.api_key,
             http,
             display_currency: opts.display_currency,
@@ -179,7 +189,7 @@ impl WaysdropClient {
         delivery_id: &str,
     ) -> Result<CancelDeliveryResponse, WaysdropError> {
         self.post_decoded(
-            &format!("/api/request/{delivery_id}/cancel"),
+            &format!("/api/request/{}/cancel", seg(delivery_id)),
             json!({}),
             None,
         )
@@ -196,8 +206,14 @@ impl WaysdropClient {
     }
 
     pub async fn delete_package(&self, package_id: &str) -> Result<(), WaysdropError> {
-        self.request("DELETE", &format!("/api/package/{package_id}"), None, None, &[])
-            .await?;
+        self.request(
+            "DELETE",
+            &format!("/api/package/{}", seg(package_id)),
+            None,
+            None,
+            &[],
+        )
+        .await?;
         Ok(())
     }
 
@@ -379,6 +395,12 @@ impl WaysdropClient {
         query: Option<Vec<(String, String)>>,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value, WaysdropError> {
+        // An empty id, "." or "..", would take the key to another route.
+        if path.split('/').skip(1).any(is_empty_or_dots) {
+            return Err(WaysdropError::InvalidInput(
+                "an id is empty, \".\" or \"..\": nothing was sent".into(),
+            ));
+        }
         let url = format!("{}{}", self.base_url, path);
         let mut req = self.http.request(method.parse().unwrap(), &url);
         // A caller can never override auth: these two are always the client's own.
@@ -399,12 +421,28 @@ impl WaysdropClient {
         }
 
         let resp = req.send().await?;
-        if resp.status().as_u16() == 204 {
+        let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
+            return Err(answer_error(
+                status,
+                "is a redirect. It is not followed, because your key would go along",
+            ));
+        }
+        if status == 204 {
             return Ok(Value::Null);
         }
 
-        let status = resp.status().as_u16();
-        let parsed: Value = resp.json().await.unwrap_or(Value::Null);
+        // Reading can fail or run out of time: that is an error, not an empty answer.
+        let bytes = resp.bytes().await?;
+        let parsed: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) if status < 400 || value.is_object() => value,
+                // Its text is not repeated: we don't know who wrote it.
+                _ => return Err(answer_error(status, "is not from the Waysdrop API")),
+            }
+        };
 
         if status >= 400 {
             let message = parsed
@@ -457,6 +495,47 @@ impl WaysdropClient {
         q.insert("currency".into(), c.to_string());
         Some(q)
     }
+}
+
+/// An answer the SDK cannot use. It says the status, and nothing the answer itself says.
+fn answer_error(status: u16, why: &str) -> WaysdropError {
+    WaysdropError::Api {
+        message: format!("the answer (status {status}) {why}"),
+        status_code: status,
+        details: None,
+        quota: None,
+        path: None,
+    }
+}
+
+/// Whether a path segment is empty or a dot segment. A URL parser reads `%2E` as a dot, so
+/// the segment is decoded first. O(n).
+fn is_empty_or_dots(segment: &str) -> bool {
+    matches!(
+        percent_decode_str(segment).collect::<Vec<u8>>().as_slice(),
+        b"" | b"." | b".."
+    )
+}
+
+/// Whether calls can be sent to this address: `http` or `https` with a host, and no `?` or
+/// `#` that a path would end up behind.
+pub(crate) fn is_base_address(text: &str) -> bool {
+    // Paths are appended to the text, so the result must parse too: a space at the end is
+    // trimmed off the address alone, but ends up inside the host once a path follows.
+    let with_path = format!("{}/path", text.trim_end_matches('/'));
+    url::Url::parse(text).is_ok()
+        && url::Url::parse(&with_path).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+}
+
+/// Whether a token or secret is plain visible ASCII, as all that Waysdrop issues are. A
+/// space or a line break comes from a bad copy. O(n).
+pub(crate) fn is_plain_secret(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// `^[A-Za-z0-9_.:-]{1,255}$`. O(n).

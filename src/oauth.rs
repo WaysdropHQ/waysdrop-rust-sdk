@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::client::{is_base_address, is_plain_secret};
+
 #[derive(Debug, Error)]
 pub enum OAuthError {
     #[error("invalid client id: {0}")]
@@ -24,13 +26,26 @@ pub struct DiscoveryDocument {
     pub scopes_supported: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct TokenResponse {
     pub access_token: String,
     pub token_type: String,
     pub expires_in: i64,
     pub refresh_token: String,
     pub scope: String,
+}
+
+/// Shows the tokens as `***`.
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse")
+            .field("access_token", &"***")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("refresh_token", &"***")
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,11 +56,27 @@ pub struct UserInfo {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PkcePair {
     pub code_verifier: String,
     pub code_challenge: String,
     pub code_challenge_method: String,
+}
+
+/// Shows the verifier as `***`, and the challenge too when it is the verifier (`plain`).
+impl std::fmt::Debug for PkcePair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let challenge = if self.code_challenge == self.code_verifier {
+            "***"
+        } else {
+            &self.code_challenge
+        };
+        f.debug_struct("PkcePair")
+            .field("code_verifier", &"***")
+            .field("code_challenge", &challenge)
+            .field("code_challenge_method", &self.code_challenge_method)
+            .finish()
+    }
 }
 
 pub struct OAuthClientOptions {
@@ -80,7 +111,11 @@ pub fn validate_client_id(client_id: &str) -> Result<(), OAuthError> {
     if re.is_match(client_id) {
         Ok(())
     } else {
-        Err(OAuthError::InvalidClientId(client_id.to_string()))
+        // Not repeated: a secret pasted here by mistake would reach your logs.
+        Err(OAuthError::InvalidClientId(
+            "expected wdo_live_ or wdo_staging_ and 32 hex characters (what was given is not shown)"
+                .to_string(),
+        ))
     }
 }
 
@@ -108,6 +143,13 @@ pub fn generate_pkce_pair() -> PkcePair {
     }
 }
 
+/// The address to send the person to, to sign in.
+///
+/// # Panics
+///
+/// When `authorization_endpoint` is not a full address. Check one that you did not write
+/// yourself. [`OAuthClient::build_authorize_url`] does not panic: [`OAuthClient::new`] refuses
+/// an issuer it could not use.
 pub fn build_authorize_url(
     authorization_endpoint: &str,
     client_id: &str,
@@ -137,14 +179,27 @@ pub fn build_authorize_url(
 impl OAuthClient {
     pub fn new(opts: OAuthClientOptions) -> Result<Self, OAuthError> {
         validate_client_id(&opts.client_id)?;
+        // Empty or left out: a public app, which has no secret.
+        if let Some(secret) = opts.client_secret.as_deref().filter(|s| !s.is_empty()) {
+            refuse_unless_plain("client_secret", secret)?;
+        }
         let issuer = opts
             .issuer
             .unwrap_or_else(|| infer_oauth_issuer(&opts.client_id))
             .trim_end_matches('/')
             .to_string();
+        // Without this, `build_authorize_url` would panic on it later.
+        if !is_base_address(&issuer) {
+            return Err(OAuthError::Request {
+                status: 0,
+                message: "issuer must be a full address, such as https://api.waysdrop.com".into(),
+            });
+        }
         let timeout = opts.timeout_ms.unwrap_or(30_000);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(timeout))
+            // A redirect that is followed would carry the secret or token to another address.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| OAuthError::Request {
                 status: 500,
@@ -164,14 +219,8 @@ impl OAuthClient {
         if self.discovery.is_none() {
             let url = format!("{}/oauth/.well-known/openid-configuration", self.issuer);
             let res = self.http.get(url).send().await.map_err(map_reqwest)?;
-            let status = res.status().as_u16();
-            if status >= 400 {
-                return Err(OAuthError::Request {
-                    status,
-                    message: res.text().await.unwrap_or_default(),
-                });
-            }
-            self.discovery = Some(res.json().await.map_err(map_reqwest)?);
+            let res = accept(res).await?;
+            self.discovery = Some(json_of(res).await?);
         }
         Ok(self.discovery.as_ref().unwrap())
     }
@@ -237,16 +286,14 @@ impl OAuthClient {
             .send()
             .await
             .map_err(map_reqwest)?;
-        if res.status().as_u16() >= 400 {
-            return Err(OAuthError::Request {
-                status: res.status().as_u16(),
-                message: res.text().await.unwrap_or_default(),
-            });
-        }
+        accept(res).await?;
         Ok(())
     }
 
+    /// The signed-in person. An `access_token` that is empty or has a space or a line break is
+    /// refused before anything is sent (`status` 0).
     pub async fn get_user_info(&self, access_token: &str) -> Result<UserInfo, OAuthError> {
+        refuse_unless_plain("access_token", access_token)?;
         let res = self
             .http
             .get(format!("{}/oauth/userinfo", self.issuer))
@@ -254,14 +301,7 @@ impl OAuthClient {
             .send()
             .await
             .map_err(map_reqwest)?;
-        let status = res.status().as_u16();
-        if status >= 400 {
-            return Err(OAuthError::Request {
-                status,
-                message: res.text().await.unwrap_or_default(),
-            });
-        }
-        res.json().await.map_err(map_reqwest)
+        json_of(accept(res).await?).await
     }
 
     async fn token_request(&self, body: serde_json::Map<String, serde_json::Value>) -> Result<TokenResponse, OAuthError> {
@@ -273,15 +313,60 @@ impl OAuthClient {
             .send()
             .await
             .map_err(map_reqwest)?;
-        let status = res.status().as_u16();
-        if status >= 400 {
-            return Err(OAuthError::Request {
-                status,
-                message: res.text().await.unwrap_or_default(),
-            });
-        }
-        res.json().await.map_err(map_reqwest)
+        json_of(accept(res).await?).await
     }
+}
+
+/// `status` 0: nothing was sent. The value is not repeated: it is a secret.
+fn refuse_unless_plain(name: &str, value: &str) -> Result<(), OAuthError> {
+    if is_plain_secret(value) {
+        return Ok(());
+    }
+    Err(OAuthError::Request {
+        status: 0,
+        message: format!(
+            "{name} is empty, or has a space, line break or other character that can't be in it. \
+             Nothing was sent."
+        ),
+    })
+}
+
+/// An answer the SDK cannot use. It says the status, and nothing the answer itself says.
+fn answer_error(status: u16, why: &str) -> OAuthError {
+    OAuthError::Request {
+        status,
+        message: format!("the answer (status {status}) {why}"),
+    }
+}
+
+/// A successful answer, or its error. The body of an error is repeated only when it is a
+/// JSON object, as the API's errors are.
+async fn accept(res: reqwest::Response) -> Result<reqwest::Response, OAuthError> {
+    let status = res.status().as_u16();
+    if res.status().is_redirection() {
+        return Err(answer_error(
+            status,
+            "is a redirect. It is not followed, because your secret or token would go along",
+        ));
+    }
+    if status < 400 {
+        return Ok(res);
+    }
+    let text = res.text().await.map_err(map_reqwest)?;
+    if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object()) {
+        Err(OAuthError::Request {
+            status,
+            message: text,
+        })
+    } else {
+        Err(answer_error(status, "is not from the Waysdrop API"))
+    }
+}
+
+async fn json_of<T: serde::de::DeserializeOwned>(res: reqwest::Response) -> Result<T, OAuthError> {
+    let status = res.status().as_u16();
+    let bytes = res.bytes().await.map_err(map_reqwest)?;
+    serde_json::from_slice(&bytes).map_err(|_| answer_error(status, "is not from the Waysdrop API"))
 }
 
 fn base64_url(bytes: &[u8]) -> String {

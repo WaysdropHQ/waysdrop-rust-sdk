@@ -62,7 +62,7 @@ impl<'a> Storefront<'a> {
 /// leaves a few more; both are valid in a path segment).
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
-fn seg(value: &str) -> String {
+pub(crate) fn seg(value: &str) -> String {
     utf8_percent_encode(value, SEGMENT).to_string()
 }
 

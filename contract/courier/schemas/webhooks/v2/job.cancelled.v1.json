@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.waysdrop.com/schemas/webhooks/job.cancelled.v1.json",
+  "title": "Waysdrop webhook: job.cancelled",
+  "description": "Envelope for `job.cancelled` (apiVersion 2026-11-25), sent to courier companies. Your job was cancelled. No customer details and no prices: read the job for those. Delivery is at least once: dedupe on `id`; drop events whose `sequence` is lower than one already seen for the same object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "apiVersion",
+    "createdAt",
+    "livemode",
+    "account",
+    "sequence",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "job.cancelled"
+    },
+    "apiVersion": {
+      "const": "2026-11-25"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Object"
+        },
+        "previous": {
+          "type": "object",
+          "description": "Changed fields only, when known"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object",
+        "id",
+        "status",
+        "riderId",
+        "updatedAt"
+      ],
+      "properties": {
+        "object": {
+          "const": "job"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The job. Read it with GET /api/courier/jobs/{id}."
+        },
+        "status": {
+          "const": "CANCELLED"
+        },
+        "riderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rider who had it. Tell them to stop. Null when the job was resting at a sorting centre, between two riders."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this happened."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.waysdrop.com/schemas/webhooks/vehicle.updated.v1.json",
+  "title": "Waysdrop webhook: vehicle.updated",
+  "description": "Envelope for `vehicle.updated` (apiVersion 2026-11-25), sent to courier companies. A vehicle changed. No customer details and no prices: read the job for those. Delivery is at least once: dedupe on `id`; drop events whose `sequence` is lower than one already seen for the same object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "apiVersion",
+    "createdAt",
+    "livemode",
+    "account",
+    "sequence",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "vehicle.updated"
+    },
+    "apiVersion": {
+      "const": "2026-11-25"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Object"
+        },
+        "previous": {
+          "type": "object",
+          "description": "Changed fields only, when known"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object",
+        "id",
+        "typeId",
+        "status",
+        "approval",
+        "riderId",
+        "removed",
+        "updatedAt"
+      ],
+      "properties": {
+        "object": {
+          "const": "vehicle"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The vehicle."
+        },
+        "typeId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "What kind it is."
+        },
+        "status": {
+          "enum": [
+            "AVAILABLE",
+            "UNAVAILABLE",
+            "IN_REPAIR",
+            "FAULTY"
+          ],
+          "description": "Whether it can work."
+        },
+        "approval": {
+          "enum": [
+            "VERIFIED",
+            "UNVERIFIED"
+          ],
+          "description": "VERIFIED unless Waysdrop staff blocked it (UNVERIFIED)."
+        },
+        "riderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who rides it. Null: nobody."
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "True: you removed it."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this happened."
+        }
+      }
+    }
+  }
+}

@@ -8,6 +8,9 @@ mod client;
 mod webhooks;
 mod webhooks_v2;
 pub mod oauth;
+/// The Courier API, for courier companies. It has its own client and its own key.
+#[cfg(feature = "async")]
+pub mod courier;
 
 pub use money::{minor_units, parse_minor_units};
 pub use multi_stop::*;
