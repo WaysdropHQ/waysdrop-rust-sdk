@@ -6778,7 +6778,7 @@ components:
                     example: NOT_INCLUDED
                 pay:
                     $ref: "#/components/schemas/MoneyWire"
-                    description: "What your company gets, after Waysdrop's commission. It can change when stops change."
+                    description: "What your company gets, after Waysdrop's commission. It can change when stops change. On a `CANCELLED` job it is the pay that was agreed, not money you got: the stop's `tripPay` says what a trip to a failed stop earned."
                 isReturn:
                     type: boolean
                     description: "True: a buyer sends an order back to a store."
