@@ -764,7 +764,7 @@ let user = oauth.get_user_info(&tokens.access_token).await?;
 
 OAuth responses are raw JSON. Errors are `OAuthError`.
 
-See [OAuth docs](https://docs.waysdrop.com/get-started/oauth).
+See [OAuth docs](https://www.waysdrop.com/doc/get-started/oauth) (for partners: sign in with your Waysdrop account and ask for access).
 
 ---
 
