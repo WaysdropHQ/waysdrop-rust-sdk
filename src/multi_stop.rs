@@ -290,7 +290,8 @@ pub enum CreateSource {
 }
 
 /// How a create is paid: `WALLET` may carry a wallet currency and never a callback URL;
-/// `CHECKOUT` never a wallet currency and may carry a callback URL.
+/// `CHECKOUT` never a wallet currency and may carry a callback URL. Leave the callback URL out
+/// (`callback_url: None` is the normal use).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiStopPaymentInput {
     Wallet {
@@ -298,7 +299,7 @@ pub enum MultiStopPaymentInput {
         wallet_currency: Option<String>,
     },
     Checkout {
-        /// `http(s)`, max 2048 characters.
+        /// Leave it out. Only pages of Waysdrop itself are accepted (400 otherwise).
         callback_url: Option<String>,
     },
 }

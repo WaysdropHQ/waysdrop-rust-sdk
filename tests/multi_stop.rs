@@ -521,8 +521,8 @@ async fn stops_invalid_input_exposes_field_and_reason() {
 }
 
 #[test]
-fn the_code_table_has_31_entries() {
-    assert_eq!(MULTI_STOP_ERROR_STATUS.len(), 32);
+fn the_code_table_has_34_entries() {
+    assert_eq!(MULTI_STOP_ERROR_STATUS.len(), 34);
 }
 
 #[tokio::test]

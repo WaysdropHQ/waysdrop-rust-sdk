@@ -41,7 +41,8 @@ static DROPOFF_INDEX_RE: LazyLock<Regex> =
 /// `details.code` values any `/api/*` call can return, with their HTTP status: the request
 /// can't be read, the key is refused, a limit is reached, or Waysdrop is busy.
 /// [`WaysdropError::next_step`] says what to do about a refused key, a limit, `MAINTENANCE`
-/// and `SERVICE_BUSY`.
+/// and `SERVICE_BUSY`. On `client.webhooks()` these codes are in [`WaysdropError::reason`]
+/// instead: see [`WEBHOOK_ERROR_STATUS`].
 pub const COMMON_ERROR_STATUS: &[(&str, u16)] = &[
     // A field is wrong: see `WaysdropError::errors`.
     ("VALIDATION_FAILED", 400),
@@ -55,6 +56,9 @@ pub const COMMON_ERROR_STATUS: &[(&str, u16)] = &[
     ("API_BILLING_UNPAID", 402),
     ("API_KEY_INACTIVE", 403),
     ("API_KEY_EXPIRED", 403),
+    // Waysdrop suspended a store of this account: contact support. The same key works again
+    // afterwards.
+    ("API_KEY_STORE_SUSPENDED", 403),
     ("API_KEY_ORIGIN_NOT_ALLOWED", 403),
     // 401 on a route that takes no public key at all.
     ("API_KEY_PUBLIC_NOT_ALLOWED", 403),
@@ -87,13 +91,67 @@ pub const COLLECTION_LINK_ERROR_STATUS: &[(&str, u16)] = &[
     ("COLLECTION_LINK_LIMIT", 429),
 ];
 
+/// `details.code` values [`crate::WaysdropClient::create_payment_checkout`] returns.
+pub const PAYMENT_ERROR_STATUS: &[(&str, u16)] = &[
+    // No payment page for this amount or country. Nothing was charged.
+    ("PAYMENT_UNAVAILABLE", 422),
+    // Too much for one payment: `details.maximum.charge` is the most the payer can pay now.
+    ("TOP_UP_OVER_MAXIMUM", 422),
+];
+
+/// `details.code` values [`crate::WaysdropClient::cancel_delivery_request`] returns.
+pub const CANCEL_DELIVERY_ERROR_STATUS: &[(&str, u16)] = &[
+    // The courier has collected it, or it has ended.
+    ("DELIVERY_NOT_CANCELLABLE", 409),
+];
+
+/// [`WaysdropError::code`] values of `client.webhooks()`, with their HTTP status. The general
+/// ones come first. For a refused key or a limit [`WaysdropError::reason`] says exactly what is
+/// wrong, with a code of [`COMMON_ERROR_STATUS`] such as `API_KEY_EXPIRED`.
+pub const WEBHOOK_ERROR_STATUS: &[(&str, u16)] = &[
+    // An id is not a UUID, or the body can't be read.
+    ("BAD_REQUEST", 400),
+    ("INVALID_CURSOR", 400),
+    // A field is wrong: see `WaysdropError::errors`.
+    ("VALIDATION_FAILED", 400),
+    // The key is missing, wrong or a public one: see `reason()`.
+    ("UNAUTHENTICATED", 401),
+    // Unpaid API usage: top up your merchant wallet.
+    ("HTTP_402", 402),
+    // The key can't be used now: see `reason()`.
+    ("FORBIDDEN", 403),
+    ("RATE_LIMITED", 429),
+    ("INTERNAL_ERROR", 500),
+    ("SERVICE_UNAVAILABLE", 503),
+    ("WEBHOOK_DELIVERY_NOT_FOUND", 404),
+    ("WEBHOOK_ENDPOINT_NOT_FOUND", 404),
+    // It is being sent right now: look at it again in a moment.
+    ("WEBHOOK_DELIVERY_IN_FLIGHT", 409),
+    // Switch the endpoint on first: `update_endpoint` with `WebhookEndpointStatus::Enabled`.
+    ("WEBHOOK_ENDPOINT_DISABLED", 409),
+    // You have `details.max` endpoints: delete one first.
+    ("WEBHOOK_ENDPOINT_LIMIT", 409),
+    // Only an endpoint that is `legacy` already can be sent `format: legacy`.
+    ("WEBHOOK_FORMAT_LEGACY_ONLY", 409),
+    // A `legacy` endpoint is always sent every event. Move it to `v2` to choose.
+    ("WEBHOOK_LEGACY_EVENTS_FIXED", 409),
+    // `details.types` names the ones we don't know.
+    ("WEBHOOK_EVENT_TYPE_UNKNOWN", 422),
+    // `from` must be before `to`, at most 7 days before it and 28 days ago.
+    ("WEBHOOK_REPLAY_RANGE_INVALID", 422),
+    // We can't send to this address: `reason()` says why, such as `NOT_HTTPS`.
+    ("WEBHOOK_URL_INVALID", 422),
+    // 5 pings a minute per endpoint.
+    ("WEBHOOK_PING_RATE_LIMITED", 429),
+];
+
 /// `details.reason` of `RECIPIENT_PHONE_REQUIRED`.
 pub const DROP_CODE_UNREACHABLE: &str = "DROP_CODE_UNREACHABLE";
 
 /// `details.code` values the multi-stop routes return (API 3.0.0), with their HTTP
 /// status. The API adds codes over time: match on these, and fall back on the status
 /// code for any other.
-pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 32] = [
+pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 34] = [
     ("STOPS_INVALID_INPUT", 400),
     ("DELIVERY_PRICING_BLOCKED", 400),
     ("IDEMPOTENCY_KEY_REQUIRED", 400),
@@ -124,6 +182,10 @@ pub const MULTI_STOP_ERROR_STATUS: [(&str, u16); 32] = [
     ("NO_EQUIPPED_COURIERS", 422),
     ("POD_UNAVAILABLE", 422),
     ("PAYMENT_METHOD_UNAVAILABLE", 422),
+    // We don't know this `currency`. Nothing was created or charged.
+    ("CURRENCY_UNAVAILABLE", 422),
+    // No payment page for this amount or country. Nothing was created or charged.
+    ("PAYMENT_UNAVAILABLE", 422),
     ("RECIPIENT_PHONE_REQUIRED", 422),
     ("MAPS_UPSTREAM_UNAVAILABLE", 503),
 ];
@@ -281,7 +343,7 @@ impl WaysdropError {
         self.detail("reason")?.as_str()
     }
 
-    /// `details.errors`: what is wrong with a `VALIDATION_FAILED` request, one entry per
+    /// What is wrong with a `VALIDATION_FAILED` request, one entry per
     /// problem. Empty for any other error, and when no single field is to blame (a body that
     /// is not JSON): the message says what is. An entry without a text `field` and `message`
     /// is left out. O(n).

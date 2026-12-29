@@ -9,6 +9,16 @@ pub struct DisplayMoneyLocal {
     pub amount: f64,
     #[serde(default)]
     pub symbol: Option<String>,
+    /// `true` when the exchange rate is older than it should be.
+    #[serde(default, rename = "isStale", skip_serializing_if = "Option::is_none")]
+    pub is_stale: Option<bool>,
+    /// `true` when the amount comes from the rate saved at the time.
+    #[serde(
+        default,
+        rename = "fromSnapshot",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from_snapshot: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,6 +355,16 @@ pub struct PaymentCheckoutResponse {
     pub authorization_url: Option<String>,
     #[serde(default, rename = "checkout_url")]
     pub checkout_url: Option<String>,
+    /// What your wallet gets when the payment is made.
+    #[serde(default)]
+    pub credit: Option<MinorAmount>,
+}
+
+/// Money as integer minor units in a text, with its currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MinorAmount {
+    pub minor: String,
+    pub currency: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

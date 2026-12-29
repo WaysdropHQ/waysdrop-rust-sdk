@@ -15,7 +15,7 @@ use crate::error::WaysdropError;
 use crate::storefront_types::*;
 use crate::types::decode_value;
 
-type Query = Vec<(String, String)>;
+pub(crate) type Query = Vec<(String, String)>;
 
 const SHOPPER_TOKEN_HEADER: &str = "X-Shopper-Token";
 const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
@@ -70,7 +70,7 @@ fn store_path(store_id: &str, rest: &str) -> String {
     format!("/api/stores/{}{rest}", seg(store_id))
 }
 
-fn push<V: ToString>(query: &mut Query, name: &str, value: Option<V>) {
+pub(crate) fn push<V: ToString>(query: &mut Query, name: &str, value: Option<V>) {
     if let Some(v) = value {
         query.push((name.to_string(), v.to_string()));
     }
@@ -100,7 +100,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// ISO 8601 UTC with milliseconds and a `Z` (what JavaScript's `toISOString` gives).
-fn iso_utc(time: SystemTime) -> String {
+pub(crate) fn iso_utc(time: SystemTime) -> String {
     let millis: i128 = match time.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_millis() as i128,
         Err(e) => -(e.duration().as_millis() as i128),
@@ -126,7 +126,7 @@ fn body_of<B: Serialize>(body: &B) -> Result<Value, WaysdropError> {
 }
 
 impl WaysdropClient {
-    async fn storefront_call<T: DeserializeOwned>(
+    pub(crate) async fn storefront_call<T: DeserializeOwned>(
         &self,
         method: &str,
         path: String,
