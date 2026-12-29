@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (API 3.1.0)
+## 2.6.0 (API 3.1.0) - 2026-12-29
 
 - **Some structs got new fields.** If your code only reads them, nothing changes. If it builds one by hand (in a test or a mock), add the new fields; if it takes one apart field by field, add `..`. They are `StorefrontProduct`, `StorefrontSyncProduct`, `PaymentCheckoutResponse` and `DisplayMoneyLocal`.
 - **Set up webhooks from code.** `client.webhooks()`: `list_event_types`, `create_endpoint`, `list_endpoints`, `get_endpoint`, `update_endpoint`, `delete_endpoint`, `rotate_secret`, `ping`, `list_deliveries`, `get_delivery`, `resend_delivery` and `replay`. Choose which address of yours gets which events, see what was sent, and send it again up to 28 days back. Secret key only; none of it is billed. `Debug` never shows the signing secret (`WebhookSecret`).
