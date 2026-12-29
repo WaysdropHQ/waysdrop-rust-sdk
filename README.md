@@ -82,13 +82,16 @@ if let Err(err) = client.get_account().await {
 }
 ```
 
-`COMMON_ERROR_STATUS` has the codes any `/api/*` call can return, `STOREFRONT_ERROR_STATUS` those of the Storefront API and `DELIVERY_REQUEST_ERROR_STATUS` the two only `create_delivery_request` returns. `PRICING_UNAVAILABLE` is 422 on a delivery or a return quote (sending it again does not help) and 503 on the Storefront (try again in a moment): read the status from the error.
+`COMMON_ERROR_STATUS` has the codes any `/api/*` call can return, `STOREFRONT_ERROR_STATUS` those of the Storefront API `DELIVERY_REQUEST_ERROR_STATUS` the two only `create_delivery_request` returns, `PAYMENT_ERROR_STATUS` those of `create_payment_checkout`, `CANCEL_DELIVERY_ERROR_STATUS` and `COLLECTION_LINK_ERROR_STATUS` those of cancelling and of the collection link, and `WEBHOOK_ERROR_STATUS` those of `client.webhooks()`. On `client.webhooks()` a refused key has the general code `UNAUTHENTICATED` or `FORBIDDEN`, and `err.reason()` has the exact one, such as `API_KEY_EXPIRED`. `PRICING_UNAVAILABLE` is 422 on a delivery or a return quote (sending it again does not help) and 503 on the Storefront (try again in a moment): read the status from the error.
 
 | Status | `err.code()` | What to do |
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED` | Fix the fields in `err.errors()`. It is empty when no single field is wrong, such as a body that is not JSON: read the message. |
 | 401, 403 | `API_KEY_...`, `SECRET_KEY_IN_BROWSER` | The key is missing, wrong, expired, switched off or not allowed here. `err.next_step()` says what to do. |
 | 402 | `API_BILLING_UNPAID` | Top up your merchant wallet. |
+| 403 | `API_KEY_STORE_SUSPENDED` | Waysdrop suspended a store of your account. Contact support. The same key works again when the suspension ends. |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | This key was used with another body. Nothing was done. To retry, send the first body again; for something new, use a new key. |
+| 422 | `PAYMENT_UNAVAILABLE` | We can't open a payment page for this amount or country. Nothing was created or charged. |
 | 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Change the request. Sending it again does not help. |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, and the Storefront's limits | Wait `err.retry_after_seconds()`. Only a `PRICE_OFFER_LIMIT` with `details.limit` `TOO_MANY_LIVE` has none: an open offer must be answered or withdrawn first. |
 | 503 | `MAINTENANCE` | Nothing was done. Send it again after `err.retry_after_seconds()`, with the same idempotency key. |
@@ -146,6 +149,42 @@ let pricing = client.get_pricing(
 | `delete_package(package_id)`               | `DELETE /api/package/:id` | `()`                   |
 | `list_packages(currency)`                  | `GET /api/packages`       | `Vec<DeliveryPackage>` |
 
+#### Photos of a package
+
+| Method                 | HTTP                                  | Returns                |
+| ---------------------- | ------------------------------------- | ---------------------- |
+| `upload_images(files)` | `POST /file/bulk-upload?use=delivery` | `UploadImagesResponse` |
+
+Upload the photo first, then save its address on the package:
+
+```rust
+use std::path::Path;
+use serde_json::json;
+use waysdrop::ImageFile;
+
+let uploaded = client.upload_images(vec![ImageFile::path(Path::new("shoes.jpg"))]).await?;
+let Some(image) = &uploaded.urls[0].url else {
+    panic!("the photo was not saved: send it again");
+};
+
+client
+    .create_or_update_package(
+        json!({
+            "name": "Shoes", "quantity": 1, "weight": {"value": "1.2", "unit": "kg"},
+            "image": image, // within 24 hours of the upload
+        }),
+        None,
+    )
+    .await?;
+```
+
+- **What you can send:** 1 to 7 images of up to 9 MB each, as JPG, PNG, WebP, GIF or AVIF. An image is `ImageFile::bytes`, `ImageFile::path` (a `Path`, never a plain text) or `ImageFile::reader` (an `AsyncRead`). Needs the `async` feature (on by default).
+- **iPhone photos** are often HEIC files, which are not accepted. Turn them into a JPG or PNG first.
+- **A wrong file is refused before anything is sent**, with `WaysdropError::InvalidInput` that says which one and why. The API checks again, and answers with status 400, 413 or 415.
+- **`urls` has one entry per image, in your order.** One that could not be saved has `error` `UPLOAD_FAILED` and no `url`: send that one again.
+- **Photos are private.** An address opens for 15 to 30 minutes, so don't save it to show later.
+- Each upload is one billed call, however many images it has. Seven large photos can take longer than 30 seconds to send: give the client a longer `timeout`.
+
 ### Deliveries
 
 | Method                                             | HTTP                           | Returns                  |
@@ -157,7 +196,7 @@ let pricing = client.get_pricing(
 | `get_delivery(delivery_id, currency)`              | `GET /api/deliveries/:id`      | `DeliveryDetail`         |
 | `resend_collection_link(delivery_id)`              | `POST /api/deliveries/:id/collection-link` | `ResendCollectionLinkResponse` |
 
-To make a retry of a create safe, use `create_delivery_request_with_key` with one key per delivery and send the same key on every retry: a repeat returns the first delivery and charges nothing again.
+To make a retry of a create safe, use `create_delivery_request_with_key` with a new key for each delivery, and the same key with the same body on every retry of it. You then get the first delivery back and are charged once. The same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is created or charged. Without a key, every call creates a delivery.
 
 `resend_collection_link` sends the pickup contact a new link to confirm the courier's code (1 a minute, 5 a day per pickup). Its codes are in `COLLECTION_LINK_ERROR_STATUS`.
 
@@ -224,7 +263,7 @@ let stops = DeliveryStopsRequest {
 let quote = client.quote_multi_stop_delivery(&stops).await?;
 println!("{}", parse_minor_units(&quote.total)?); // 750000: integer minor units
 
-// 3. Book it within 15 minutes. One idempotency key per booking; reuse it on every retry.
+// 3. Book it within 15 minutes. One idempotency key per booking: send the same key and the same body on every retry.
 let mut body = CreateMultiStopDelivery::from_quote(&quote.quote_id, MultiStopPaymentInput::Wallet { wallet_currency: None });
 body.external_reference = Some("order-48291".into());
 let key = "order-48291:1"; // any key matching ^[A-Za-z0-9_.:-]{1,255}$, e.g. a UUID
@@ -246,6 +285,7 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 }
 ```
 
+- **Idempotency key:** the same key with another body is a 409 `IDEMPOTENCY_KEY_REUSED`, and nothing is booked. Use a new key for a new booking.
 - **Either/or:** a create books `CreateSource::Quote` **or** `CreateSource::Stops` (`CreateMultiStopDelivery::from_quote` / `from_stops`). `CHECKOUT` carries `callback_url` and `WALLET` carries `wallet_currency`, and `DeliveryTiming::Scheduled` always carries its slot, so the illegal combinations (a stop option beside a `quoteId`, `callbackUrl` with `WALLET`, a `SCHEDULED` time without a `slot`) do not compile. The only runtime checks are the idempotency key and the money helpers.
 - **Delivery codes:** each drop-off completes with its recipient's code, so each needs `recipient.phone` (or `address.contact_phone`). `require_delivery_proof_code: Some(false)` turns codes off, except when any drop-off has `pay_on_delivery`. Otherwise the create is a 422 `RECIPIENT_PHONE_REQUIRED`. The quote checks only pay-on-delivery drops, because the code setting comes with the create.
 - **One courier:** drop-offs with a different `fleet_type_id`, timing or `courier` are 400 `STOPS_INVALID_INPUT` (`err.reason()`: `VEHICLES_DIFFER`, `TIMING` or `COURIERS_DIFFER`). Book them as separate deliveries.
@@ -283,6 +323,8 @@ match client.create_multi_stop_delivery(&body, key, None).await {
 | `returns().get(store_id, order_id, &token)` | `GET .../orders/{orderId}/return` | `StorefrontReturn` |
 | `returns().quote(store_id, order_id, &body, &token)` | `POST .../orders/{orderId}/return/quote` | `StorefrontReturnQuote` |
 | `returns().book(store_id, order_id, &body, &token, idempotency_key)` | `POST .../orders/{orderId}/return` | `StorefrontReturn` |
+
+A product's `condition` is `NEW`, `USED`, or `None` when the store has not said. In `catalogue().sync_products`, leave `condition` `None` to keep it, or send `StorefrontSyncCondition::Clear` to clear it.
 
 A store that is suspended, inactive or switched off answers `403 STORE_NOT_TRADING` (`err.code() == Some("STORE_NOT_TRADING")`). These calls still work: `list_stores`, `me`, `sign_out`, `orders().get`, `orders().list`, returns, and reading price offers.
 
@@ -416,6 +458,10 @@ let item = row.and_then(|r| match (&r.branch_variant_id, &r.branch_product_id) {
 
 Include `externalReference` in checkout / delivery bodies for idempotent reconciliation.
 
+Leave `callbackUrl` out: only Waysdrop's own pages are accepted there. After paying, the payer sees Waysdrop's own "paid" page.
+
+Two errors to expect, both 422, and nothing was charged: `PAYMENT_UNAVAILABLE` (we can't open a payment page for this amount or country) and `TOP_UP_OVER_MAXIMUM` (too much for one payment: `details.maximum` has the most you can ask for).
+
 ### FX
 
 | Method                               | HTTP                     | Returns                   |
@@ -443,9 +489,83 @@ assert!(verify_signature(raw_body, &sig, &api_key));
 let envelope = parse_webhook(raw_body).expect("valid json");
 ```
 
+### Set up webhooks
+
+A webhook is a message Waysdrop sends to your server when something happens, such as a delivery being collected. An **endpoint** is the address of yours it goes to. Set them up here or in the dashboard. Secret key only; none of these calls is billed.
+
+| Method (on `client.webhooks()`)          | HTTP                                             | Returns                  |
+| ---------------------------------------- | ------------------------------------------------ | ------------------------ |
+| `list_event_types()`                     | `GET /v2/webhooks/event-types`                   | `WebhookEventCatalogue`  |
+| `create_endpoint(&body)`                 | `POST /v2/webhooks/endpoints`                    | `WebhookEndpointCreated` |
+| `list_endpoints()`                       | `GET /v2/webhooks/endpoints`                     | `WebhookEndpointList`    |
+| `get_endpoint(endpoint_id)`              | `GET /v2/webhooks/endpoints/{id}`                | `WebhookEndpoint`        |
+| `update_endpoint(endpoint_id, &body)`    | `PATCH /v2/webhooks/endpoints/{id}`              | `WebhookEndpointUpdated` |
+| `delete_endpoint(endpoint_id)`           | `DELETE /v2/webhooks/endpoints/{id}`             | `WebhookEndpointDeleted` |
+| `rotate_secret(endpoint_id, expires_in_seconds)` | `POST /v2/webhooks/endpoints/{id}/secret/rotate` | `WebhookSecretRotated` |
+| `ping(endpoint_id)`                      | `POST /v2/webhooks/endpoints/{id}/ping`          | `WebhookPingSent`        |
+| `list_deliveries(endpoint_id, params)`   | `GET /v2/webhooks/endpoints/{id}/deliveries`     | `WebhookDeliveryPage`    |
+| `replay(endpoint_id, &body)`             | `POST /v2/webhooks/endpoints/{id}/replay`        | `WebhookReplayQueued`    |
+| `get_delivery(delivery_id)`              | `GET /v2/webhooks/deliveries/{id}`               | `WebhookDeliveryDetail`  |
+| `resend_delivery(delivery_id)`           | `POST /v2/webhooks/deliveries/{id}/resend`       | `WebhookDelivery`        |
+
+```rust
+use waysdrop::CreateWebhookEndpoint;
+
+// 1. Add your address. Save the secret now: it is never shown again.
+let mut body = CreateWebhookEndpoint::new(
+    "https://shop.example/webhooks/waysdrop",
+    ["delivery.collected", "delivery.delivered"], // or ["*"] for everything
+);
+body.description = Some("Order updates".into());
+let created = client.webhooks().create_endpoint(&body).await?;
+save_secret(created.secret.expose()); // your own function
+
+// 2. Send a test event, and see how it went.
+let ping = client.webhooks().ping(&created.endpoint.id).await?;
+let delivery = client.webhooks().get_delivery(&ping.delivery_id).await?.delivery;
+println!("{} {:?} {:?}", delivery.status, delivery.response_status, delivery.error_code); // "pending" for the first moments
+```
+
+`create_endpoint` is not safe to repeat: every call makes an endpoint. When an answer got lost, look in `list_endpoints` first. An account can have 16.
+
+**Your server was down?** Send the events of that time again, up to 28 days back and 7 days per call:
+
+```rust
+use std::time::{Duration, SystemTime};
+use waysdrop::{ReplayWebhooks, WebhookReplayScope};
+
+let to = SystemTime::now();
+let mut body = ReplayWebhooks::new(to - Duration::from_secs(24 * 60 * 60), to);
+body.scope = Some(WebhookReplayScope::Undelivered);
+loop {
+    let queued = client.webhooks().replay(endpoint_id, &body).await?;
+    match queued.next_from {
+        Some(next) => body.from = next.into(), // there is more
+        None => break,
+    }
+}
+```
+
+`WebhookReplayScope::Undelivered` sends only what your address never accepted. Your server can still get an event twice: skip an event id you already handled.
+
+**An endpoint can switch itself off:** when your address answers 410, or accepts nothing for 3 days. `disabled_reason` says why. Switch it on with `update_endpoint` and `status: Some(WebhookEndpointStatus::Enabled)`, then replay what you missed.
+
+**Errors.** `WEBHOOK_ERROR_STATUS` lists them. When the key is refused, `err.code()` is a general `UNAUTHENTICATED` or `FORBIDDEN`, and `err.reason()` has the exact one, such as `API_KEY_EXPIRED`:
+
+```rust
+use waysdrop::CreateWebhookEndpoint;
+
+let body = CreateWebhookEndpoint::new("http://shop.example/hook", ["*"]);
+if let Err(err) = client.webhooks().create_endpoint(&body).await {
+    if err.code() == Some("WEBHOOK_URL_INVALID") {
+        eprintln!("{:?}", err.reason()); // Some("NOT_HTTPS")
+    }
+}
+```
+
 ### Webhooks v2
 
-An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webhooks/*`) carry a `Waysdrop-Signature` header and are verified with `verify_webhook_v2` / `construct_webhook_event_v2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verify_signature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
+An endpoint sends one of two formats. **v2** endpoints (all new ones) carry a `Waysdrop-Signature` header and are verified with `verify_webhook_v2` / `construct_webhook_event_v2`. **Legacy** endpoints carry `x-waysdrop-signature` and use `verify_signature` (above, unchanged). **Always verify the raw request body**: re-serializing JSON breaks the signature.
 
 | Function                                                           | Returns                                                                      |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
@@ -454,7 +574,7 @@ An endpoint sends one of two formats. **v2** endpoints (managed under `/v2/webho
 
 Header: `Waysdrop-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`, where each `v1` is lowercase hex `HMAC-SHA256(key = your endpoint secret "whsec_…", message = t + "." + rawBody)`. The timestamp is inside the MAC, so a captured request cannot be replayed once it is older than the tolerance (default 300 s either way: `VerifyWebhookV2Options { tolerance_seconds, now }`; `now` is unix **seconds**, for tests).
 
-**Secret rotation.** After a rotate, Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `&[current, previous]`. Empty entries are skipped.
+**Secret rotation.** After a rotate (`client.webhooks().rotate_secret`), Waysdrop signs with the new and the previous secret (one `v1` each) until the previous one expires. Pass both during the window: `&[current, previous]`. Empty entries are skipped.
 
 On `order.*` and `payment.*`, `total` and the other amounts are in US dollars. What the shopper pays is in `charge`, in their currency. An `order.*` object also has `checkoutId` and `paymentReference`.
 

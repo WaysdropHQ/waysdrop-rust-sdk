@@ -295,6 +295,8 @@ pub struct StorefrontProduct {
     pub options: Vec<StorefrontProductOption>,
     pub variants: Vec<StorefrontVariant>,
     pub needs_choices: bool,
+    /// `NEW` or `USED`; `None` when the store has not said.
+    pub condition: Option<String>,
     /// A signed-in shopper can offer a lower price now (`price_offers().make`).
     pub takes_price_offers: bool,
     pub weight_grams: u32,
@@ -517,6 +519,25 @@ pub enum StorefrontSyncStatus {
     Unpublished,
 }
 
+/// Whether a synced product is new or used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorefrontSyncCondition {
+    New,
+    Used,
+    /// Removes the saved condition: it is sent as `null`.
+    Clear,
+}
+
+impl Serialize for StorefrontSyncCondition {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::New => serializer.serialize_str("NEW"),
+            Self::Used => serializer.serialize_str("USED"),
+            Self::Clear => serializer.serialize_none(),
+        }
+    }
+}
+
 /// One product of a sync, keyed by `sku`. Unset fields are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -542,6 +563,9 @@ pub struct StorefrontSyncProduct {
     pub variants: Option<Vec<StorefrontSyncVariant>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<StorefrontSyncStatus>,
+    /// Left `None`, the saved one stays; [`StorefrontSyncCondition::Clear`] removes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<StorefrontSyncCondition>,
 }
 
 impl StorefrontSyncProduct {
@@ -559,6 +583,7 @@ impl StorefrontSyncProduct {
             options: None,
             variants: None,
             status: None,
+            condition: None,
         }
     }
 }

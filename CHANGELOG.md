@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (API 3.1.0)
+
+- **Some structs got new fields.** If your code only reads them, nothing changes. If it builds one by hand (in a test or a mock), add the new fields; if it takes one apart field by field, add `..`. They are `StorefrontProduct`, `StorefrontSyncProduct`, `PaymentCheckoutResponse` and `DisplayMoneyLocal`.
+- **Set up webhooks from code.** `client.webhooks()`: `list_event_types`, `create_endpoint`, `list_endpoints`, `get_endpoint`, `update_endpoint`, `delete_endpoint`, `rotate_secret`, `ping`, `list_deliveries`, `get_delivery`, `resend_delivery` and `replay`. Choose which address of yours gets which events, see what was sent, and send it again up to 28 days back. Secret key only; none of it is billed. `Debug` never shows the signing secret (`WebhookSecret`).
+- **Upload package photos.** `client.upload_images(files)` takes 1 to 7 images (`ImageFile::bytes`, `::path` or `::reader`) and gives back an address for each, to use as a package's `image`. A file over 9 MB, a HEIC photo, or a file that is not an image is `WaysdropError::InvalidInput`, and nothing is sent. It needs the `async` feature (on by default).
+- **An idempotency key used again with another body is refused.** The API now answers 409 `IDEMPOTENCY_KEY_REUSED` on `create_delivery_request_with_key` too, as on `create_multi_stop_delivery`, and nothing is created or charged. Before, it gave the first delivery back. To retry, send the same body with the same key. For a new delivery, use a new key.
+- **New error codes.** `API_KEY_STORE_SUSPENDED` in `COMMON_ERROR_STATUS`; `PAYMENT_UNAVAILABLE` and `CURRENCY_UNAVAILABLE` in `MULTI_STOP_ERROR_STATUS` (`create_delivery_request` returns them too). New lists: `PAYMENT_ERROR_STATUS` (`TOP_UP_OVER_MAXIMUM`, `PAYMENT_UNAVAILABLE`), `CANCEL_DELIVERY_ERROR_STATUS` and `WEBHOOK_ERROR_STATUS`.
+- `err.errors()` and `quota` are also filled where the API sends them in the other of its two places, as on `client.webhooks()`.
+- `CourierErrorDetails::errors()` no longer comes back empty when one entry can't be read.
+- `convert_currency` refuses an amount that is not a number of 0 or more before sending. Its answer is an estimate to show people.
+- **New or used.** `condition` on `StorefrontProduct` and `StorefrontSyncProduct`: `NEW`, `USED` or none. `StorefrontSyncCondition::Clear` removes it.
+- `credit` on `create_payment_checkout`: what your wallet gets when the payment is made.
+- Fields the API already took, in the JSON you send: `pinSource`, `gpsAccuracyM`, `gpsFixAt`, `landmark` and `deliveryInstructions` on an origin or destination; `courierIds`; `packageType` and `items` on `get_pricing`. `is_stale` and `from_snapshot` on display amounts.
+- Docs: leave `callbackUrl` out. Only Waysdrop's own pages are accepted there.
+
 ## 2.5.0 (API 3.1.0) - 2026-12-24
 
 2.4.0 was not published on its own; its changes are in 2.5.0.

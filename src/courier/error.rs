@@ -144,7 +144,12 @@ impl CourierErrorDetails {
     pub fn errors(&self) -> Vec<FieldError> {
         self.0
             .get("errors")
-            .and_then(|list| serde_json::from_value(list.clone()).ok())
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

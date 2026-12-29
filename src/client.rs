@@ -159,9 +159,11 @@ impl WaysdropClient {
     }
 
     /// [`Self::create_delivery_request`] with an idempotency key, which makes a retry safe: use
-    /// one per delivery and send the same one on every retry. A repeat returns the first
-    /// delivery and charges nothing again. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked
-    /// before any request with [`WaysdropError::InvalidInput`].
+    /// a new key for each delivery, and the same key with the same body on every retry of it.
+    /// You then get the first delivery back and are charged once. The same key with another
+    /// body is a 409 `IDEMPOTENCY_KEY_REUSED`: nothing is created or charged. Without a key,
+    /// every call creates a delivery. The key is `^[A-Za-z0-9_.:-]{1,255}$`, checked before
+    /// any request with [`WaysdropError::InvalidInput`].
     pub async fn create_delivery_request_with_key(
         &self,
         body: Value,
@@ -238,6 +240,27 @@ impl WaysdropClient {
         self.get_decoded("/api/wallet", self.currency_query(currency)).await
     }
 
+    /// Upload 1 to 7 photos of packages (`POST /file/bulk-upload`) and get an address for
+    /// each, to use as a package's `image`.
+    ///
+    /// An image that is over 9 MB, a HEIC photo or not an image is
+    /// [`WaysdropError::InvalidInput`], and nothing is sent. The files go without their names,
+    /// which can say something about a person. An address opens for 15 to 30 minutes and can be
+    /// used on a package for 24 hours. One billed call, however many images; many large ones
+    /// can need a longer `timeout`.
+    #[cfg(feature = "async")]
+    pub async fn upload_images(
+        &self,
+        files: Vec<crate::image_file::ImageFile>,
+    ) -> Result<crate::image_file::UploadImagesResponse, WaysdropError> {
+        let form = crate::image_file::images_form(files).await?;
+        let query = vec![("use".to_string(), "delivery".to_string())];
+        decode_value(
+            self.send_bytes("POST", "/file/bulk-upload", Some(form), Some(query), &[])
+                .await?,
+        )
+    }
+
     pub async fn create_payment_checkout(
         &self,
         body: Value,
@@ -258,12 +281,19 @@ impl WaysdropClient {
         self.get_decoded("/api/exchange-rate", Some(q)).await
     }
 
+    /// An estimate to show people. Never use it to charge or to pay out.
     pub async fn convert_currency(
         &self,
         amount: f64,
         from: &str,
         to: &str,
     ) -> Result<ConvertCurrencyResponse, WaysdropError> {
+        // `NaN` is not 0 or more either.
+        if !(amount.is_finite() && amount >= 0.0) {
+            return Err(WaysdropError::InvalidInput(
+                "amount must be a number of 0 or more".into(),
+            ));
+        }
         let mut q = HashMap::new();
         q.insert("amount".into(), amount.to_string());
         q.insert("from".into(), from.to_string());
@@ -310,7 +340,9 @@ impl WaysdropClient {
     /// Book a quote or the stops (`POST /api/deliveries`).
     ///
     /// `idempotency_key` is required (`^[A-Za-z0-9_.:-]{1,255}$`, checked before any request
-    /// with [`WaysdropError::InvalidInput`]): use one per booking and reuse it on every retry.
+    /// with [`WaysdropError::InvalidInput`]): use a new key for each booking, and the same key
+    /// with the same body on every retry of it. The same key with another body is a 409
+    /// `IDEMPOTENCY_KEY_REUSED`: use a new key for a new booking.
     /// `currency` goes in the query (else the client's display currency); the body never
     /// carries a currency. `requireDeliveryProofCode: false` is ignored by the server when any
     /// drop-off has `payOnDelivery`. A 422 `RECIPIENT_PHONE_REQUIRED` reads with
@@ -408,6 +440,23 @@ impl WaysdropClient {
         query: Option<Vec<(String, String)>>,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value, WaysdropError> {
+        let body = match body {
+            Some(json) => Some((serde_json::to_vec(&json)?, "application/json".to_string())),
+            None => None,
+        };
+        self.send_bytes(method, path, body, query, extra_headers)
+            .await
+    }
+
+    /// [`Self::send`] for a body already made: its bytes and its `Content-Type`.
+    async fn send_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(Vec<u8>, String)>,
+        query: Option<Vec<(String, String)>>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<Value, WaysdropError> {
         // An empty id, "." or "..", would take the key to another route.
         if path.split('/').skip(1).any(is_empty_or_dots) {
             return Err(WaysdropError::InvalidInput(
@@ -429,8 +478,8 @@ impl WaysdropClient {
         if let Some(q) = query.filter(|q| !q.is_empty()) {
             req = req.query(&q);
         }
-        if let Some(b) = body {
-            req = req.json(&b);
+        if let Some((bytes, content_type)) = body {
+            req = req.header("Content-Type", content_type).body(bytes);
         }
 
         let resp = req.send().await?;
@@ -471,8 +520,8 @@ impl WaysdropClient {
                     .get("statusCode")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(status as u64) as u16,
-                details: call.with_body(&parsed).add_to(parsed.get("details").cloned()),
-                quota: parsed.get("quota").cloned(),
+                details: call.with_body(&parsed).add_to(details_of(&parsed)),
+                quota: quota_of(&parsed),
                 path: parsed
                     .get("path")
                     .and_then(|v| v.as_str())
@@ -494,6 +543,12 @@ impl WaysdropClient {
         crate::storefront::Storefront::new(self)
     }
 
+    /// Webhook setup (`/v2/webhooks`): where Waysdrop sends events. Secret key only, from your
+    /// server.
+    pub fn webhooks(&self) -> crate::webhook_endpoints::WebhookEndpoints<'_> {
+        crate::webhook_endpoints::WebhookEndpoints::new(self)
+    }
+
     fn with_currency(&self, mut body: Value, currency: Option<&str>) -> Value {
         let c = currency.or(self.display_currency.as_deref());
         if let (Some(cur), Value::Object(ref mut map)) = (c, &mut body) {
@@ -510,6 +565,36 @@ impl WaysdropClient {
         q.insert("currency".into(), c.to_string());
         Some(q)
     }
+}
+
+/// `details` of an error body. `/v2/*` lists the wrong fields at the top of the body, so they
+/// are copied into `details`, where [`WaysdropError::errors`] reads them.
+fn details_of(body: &Value) -> Option<Value> {
+    let details = body.get("details").cloned();
+    let Some(errors) = body.get("errors").filter(|errors| errors.is_array()) else {
+        return details;
+    };
+    let mut map = match details {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(map)) => map,
+        other => return other,
+    };
+    if matches!(map.get("errors"), None | Some(Value::Null)) {
+        map.insert("errors".into(), errors.clone());
+    }
+    Some(Value::Object(map))
+}
+
+/// The top `quota`, else `details.quota`, where `/v2/*` has it.
+fn quota_of(body: &Value) -> Option<Value> {
+    body.get("quota")
+        .filter(|quota| !quota.is_null())
+        .or_else(|| {
+            body.get("details")?
+                .get("quota")
+                .filter(|quota| quota.is_object())
+        })
+        .cloned()
 }
 
 /// What identifies a call that did not work, and how long to wait.

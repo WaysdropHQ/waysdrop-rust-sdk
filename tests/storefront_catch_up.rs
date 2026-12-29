@@ -308,7 +308,7 @@ async fn the_call_id_is_read_from_the_header_when_the_body_has_none() {
 
 #[test]
 fn the_code_tables_name_each_code_once_and_agree() {
-    assert_eq!(COMMON_ERROR_STATUS.len(), 21);
+    assert_eq!(COMMON_ERROR_STATUS.len(), 22);
     assert_eq!(DELIVERY_REQUEST_ERROR_STATUS.len(), 2);
     assert_eq!(STOREFRONT_ERROR_STATUS.len(), 71);
     for table in [
