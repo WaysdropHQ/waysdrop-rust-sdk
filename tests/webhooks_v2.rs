@@ -379,3 +379,18 @@ fn the_legacy_verify_signature_is_unchanged() {
     assert!(verify_signature(BODY.as_bytes(), &sig, &key));
     assert!(!verify_signature(BODY.as_bytes(), &format!("t={T},v1={sig}"), &key));
 }
+
+#[test]
+fn delivery_method_comes_through_known_null_or_unknown() {
+    for method in [Value::from(waysdrop::delivery_method::STORE), Value::Null, Value::from("drone")] {
+        let body = serde_json::json!({
+            "id": "evt_m",
+            "type": "delivery.collected",
+            "data": { "object": { "object": "delivery", "id": "d1", "method": method } }
+        })
+        .to_string();
+        let header = sign(&[S1], &T.to_string(), body.as_bytes());
+        let event = construct_webhook_event_v2(body.as_bytes(), Some(&header), &[S1], at(T)).unwrap();
+        assert_eq!(event.data["object"]["method"], method);
+    }
+}
