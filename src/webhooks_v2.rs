@@ -234,6 +234,16 @@ pub struct WebhookAccount {
     pub id: String,
 }
 
+/// Who brings a delivery: `data["object"]["method"]` of a `delivery.*` event. With `STORE`
+/// the store brings the order itself: `courier` is null and `delivery.assigned` is not
+/// sent. It is null on a store order not accepted yet, one the shopper collects, or one
+/// from before this field. The list can grow.
+pub mod delivery_method {
+    pub const COURIER: &str = "courier";
+    pub const WAREHOUSE: &str = "warehouse";
+    pub const STORE: &str = "store";
+}
+
 /// A verified v2 event. `data` is the event's own JSON (`{"object": {...}, "previous": {...}}`);
 /// read `data["object"]["object"]` for its kind. `type` is not checked against a list:
 /// Waysdrop adds types over time, so keep a default branch when you match on it. Dedupe on

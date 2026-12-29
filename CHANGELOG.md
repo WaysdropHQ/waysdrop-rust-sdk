@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Nothing you wrote for 2.6.0 has to change.
+
+- **Who brings a delivery.** `delivery.*` webhooks have a new field, `method`: `courier`, `warehouse`, `store`, or null (a store order not accepted yet, one the shopper collects, or one from before the field). With `store`, the store brings the order itself: `courier` is null and `delivery.assigned` is not sent. New values can be added, so keep a default branch. Constants: `waysdrop::delivery_method::{COURIER, WAREHOUSE, STORE}`, for `event.data["object"]["method"]`. No struct changed.
+
 ## 2.6.0 (API 3.1.0) - 2026-12-29
 
 - **Some structs got new fields.** If your code only reads them, nothing changes. If it builds one by hand (in a test or a mock), add the new fields; if it takes one apart field by field, add `..`. They are `StorefrontProduct`, `StorefrontSyncProduct`, `PaymentCheckoutResponse` and `DisplayMoneyLocal`.
